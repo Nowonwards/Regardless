@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUser } from '@/lib/auth';
-import { getResolvedAiCredentials } from '@/lib/ai-config';
-import { config as configHiggsfield, higgsfield } from '@higgsfield/client/v2';
+import { getResolvedAiCredentials, saveUserAiConfig } from '@/lib/ai-config';
+import { config as configHiggsfield } from '@higgsfield/client/v2';
 import { Composio } from '@composio/core';
 
 /**
  * POST /api/settings/ai/test
- * Validates connection for a selected AI provider (Ollama Cloud, Higgsfield, or Composio).
+ * Validates connection for a selected AI provider (Ollama Cloud, Higgsfield, or Composio)
+ * and automatically persists verified working keys to the database.
  */
 export async function POST(request: NextRequest) {
   try {
@@ -51,11 +52,26 @@ export async function POST(request: NextRequest) {
             ? data.models.map((m: any) => m.name || m.model).filter(Boolean)
             : [];
 
+          let updatedConfig = null;
+          if (activeKey) {
+            try {
+              updatedConfig = await saveUserAiConfig(user.id, {
+                ollamaApiKey: activeKey,
+                ollamaBaseUrl: activeBase,
+                ollamaModel: model?.trim() || saved.ollamaModel,
+              });
+            } catch (saveErr) {
+              console.error('[test/ollama] Auto-save error:', saveErr);
+            }
+          }
+
           return NextResponse.json({
             success: true,
             latencyMs: latency,
             message: `Connected to Ollama Cloud in ${latency}ms.${modelsList.length > 0 ? ` Found ${modelsList.length} models.` : ''}`,
             models: modelsList,
+            saved: Boolean(updatedConfig),
+            config: updatedConfig,
           });
         }
 
@@ -95,10 +111,23 @@ export async function POST(request: NextRequest) {
         configHiggsfield({ credentials: activeCreds });
         const latency = Date.now() - startTime;
 
+        let updatedConfig = null;
+        if (activeCreds) {
+          try {
+            updatedConfig = await saveUserAiConfig(user.id, {
+              higgsfieldKey: activeCreds,
+            });
+          } catch (saveErr) {
+            console.error('[test/higgsfield] Auto-save error:', saveErr);
+          }
+        }
+
         return NextResponse.json({
           success: true,
           latencyMs: latency,
-          message: `Higgsfield AI connected successfully. Ready for reel generation & slide images.`,
+          message: 'Higgsfield AI connected & saved successfully.',
+          saved: Boolean(updatedConfig),
+          config: updatedConfig,
         });
       } catch (err: any) {
         return NextResponse.json({
@@ -124,10 +153,23 @@ export async function POST(request: NextRequest) {
         await client.connectedAccounts.list({ limit: 1 });
         const latency = Date.now() - startTime;
 
+        let updatedConfig = null;
+        if (activeKey) {
+          try {
+            updatedConfig = await saveUserAiConfig(user.id, {
+              composioApiKey: activeKey,
+            });
+          } catch (saveErr) {
+            console.error('[test/composio] Auto-save error:', saveErr);
+          }
+        }
+
         return NextResponse.json({
           success: true,
           latencyMs: latency,
-          message: `Composio connected in ${latency}ms. Google Gemini (Flash & Image) and Veo active.`,
+          message: `Composio connected in ${latency}ms. Google Gemini and Veo active.`,
+          saved: Boolean(updatedConfig),
+          config: updatedConfig,
         });
       } catch (err: any) {
         return NextResponse.json({

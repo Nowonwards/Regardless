@@ -75,10 +75,20 @@ const clerkAppearance = {
   },
 };
 
-export default async function SignInPage() {
+export default async function SignInPage({
+  searchParams,
+}: {
+  searchParams?: { redirect_url?: string };
+}) {
   const user = await getAuthUser();
   if (user) {
-    redirect('/overview');
+    const target = searchParams?.redirect_url;
+    const isSafeTarget =
+      target &&
+      !target.includes('/sign-in') &&
+      !target.includes('/sign-up') &&
+      (target.startsWith('/') || target.startsWith(process.env.NEXTAUTH_URL || 'http://localhost:3000'));
+    redirect(isSafeTarget ? target : '/overview');
   }
 
   return (

@@ -31,6 +31,18 @@
     --ring: #1F3DFF;
     --radius: 0px;
 
+    /* Prototype Reference Tokens */
+    --bg: #F4F1EA;
+    --fg: #0B0B0C;
+    --bd: #0B0B0C;
+    --pri: #FF4B1F;
+    --acc: #1F3DFF;
+    --hi: #FFE600;
+    --mut: #E7E2D6;
+    --dim: #55555B;
+    --ok: #0A7A3B;
+    --bad: #D00000;
+
     /* Status Solid Fills */
     --status-drafted: #E7E2D6;
     --status-drafted-fg: #4A4A4F;
@@ -73,6 +85,18 @@
     --input: #F4F1EA;
     --ring: #1F3DFF;
     --radius: 0px;
+
+    /* Prototype Reference Tokens */
+    --bg: #0B0B0C;
+    --fg: #F4F1EA;
+    --bd: #F4F1EA;
+    --pri: #FF4B1F;
+    --acc: #1F3DFF;
+    --hi: #FFE600;
+    --mut: #232326;
+    --dim: #A9A9AE;
+    --ok: #3DDC84;
+    --bad: #FF5A4F;
 
     /* Status Solid Fills */
     --status-drafted: #1E1E22;
@@ -349,4 +373,34 @@
   font-family: var(--font-mono), monospace !important;
   font-weight: 700 !important;
   text-transform: uppercase !important;
+}
+
+/* Chat Composer Textarea: Suppress inner focus outline so container :focus-within handles focus shadow */
+.composer-textarea,
+.composer-textarea:focus,
+.composer-textarea:focus-visible {
+  outline: none !important;
+  outline-offset: 0 !important;
+  box-shadow: none !important;
+}
+
+/* Recent chats custom thin & square scrollbar */
+.recent-chats-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--bd) var(--mut);
+}
+
+.recent-chats-scroll::-webkit-scrollbar {
+  width: 10px;
+}
+
+.recent-chats-scroll::-webkit-scrollbar-track {
+  background: var(--mut);
+  border-left: 2px solid var(--bd);
+  border-radius: 0;
+}
+
+.recent-chats-scroll::-webkit-scrollbar-thumb {
+  background: var(--bd);
+  border-radius: 0;
 }

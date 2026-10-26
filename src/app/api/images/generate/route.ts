@@ -109,7 +109,10 @@ export async function POST(request: NextRequest) {
     if (mode === 'ai') {
       const aiPrompt = prompt || targetSlide.imagePrompt || `${post.title} - ${factLine}`;
       imageUrl = await generateSlideImage(aiPrompt, userId, '4:5');
-    } else {
+    }
+
+    // If template mode or if AI image returned null (e.g. no Composio key provided), use high-contrast OG engine
+    if (!imageUrl) {
       imageUrl = buildSlideOgImageUrl({
         headline: factLine,
         take: takeLine,

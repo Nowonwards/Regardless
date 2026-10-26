@@ -19,7 +19,7 @@ export const Toggle = React.forwardRef<
       checked={checked}
       defaultChecked={defaultChecked}
       className={cn(
-        'group relative inline-flex h-[30px] w-[62px] min-w-[62px] shrink-0 cursor-pointer items-center rounded-none border-2 border-border p-0 transition-colors select-none',
+        'group relative inline-flex h-[28px] w-[58px] min-w-[58px] shrink-0 cursor-pointer items-center rounded-none border-2 border-[var(--bd)] p-0 transition-colors select-none',
         'bg-card data-[state=checked]:bg-[#1F3DFF]',
         'focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-[3px] focus-visible:outline-solid',
         'disabled:cursor-not-allowed disabled:opacity-50',
@@ -46,11 +46,11 @@ export const Toggle = React.forwardRef<
       {/* Sliding Knob */}
       <SwitchPrimitives.Thumb
         className={cn(
-          'pointer-events-none block h-[22px] w-[22px] rounded-none transition-transform duration-100 ease-out motion-reduce:transition-none',
+          'pointer-events-none block h-[20px] w-[20px] rounded-none transition-transform duration-100 ease-out motion-reduce:transition-none',
           // OFF state: 2px from left, ink background
           'translate-x-[2px] bg-foreground',
           // ON state: 32px slide (2px inset from right), white background with 2px ink ring
-          'data-[state=checked]:translate-x-[34px] data-[state=checked]:bg-white data-[state=checked]:border-2 data-[state=checked]:border-[#0B0B0C]'
+          'data-[state=checked]:translate-x-[32px] data-[state=checked]:bg-white data-[state=checked]:border-2 data-[state=checked]:border-[var(--bd)]'
         )}
       />
     </SwitchPrimitives.Root>

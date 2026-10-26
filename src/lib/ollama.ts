@@ -63,6 +63,104 @@ export interface OllamaOptions {
   apiKey?: string;
   host?: string;
   model?: string;
+  think?: boolean;
+  signal?: AbortSignal;
+}
+
+export class ThinkingStreamParser {
+  private inThink = false;
+  private buffer = '';
+  private onText: (text: string) => void;
+  private onThinking?: (text: string) => void;
+
+  constructor(onText: (text: string) => void, onThinking?: (text: string) => void) {
+    this.onText = onText;
+    this.onThinking = onThinking;
+  }
+
+  feed(content: string, thinkingField?: string) {
+    if (thinkingField && this.onThinking) {
+      this.onThinking(thinkingField);
+    }
+    if (!content) return;
+
+    this.buffer += content;
+
+    while (this.buffer.length > 0) {
+      if (!this.inThink) {
+        const thinkStart = this.buffer.indexOf('<think>');
+        if (thinkStart !== -1) {
+          const before = this.buffer.slice(0, thinkStart);
+          if (before) this.onText(before);
+          this.buffer = this.buffer.slice(thinkStart + 7);
+          this.inThink = true;
+          continue;
+        }
+
+        const partialTag = this.findPartialStartTag(this.buffer);
+        if (partialTag > 0) {
+          const safe = this.buffer.slice(0, this.buffer.length - partialTag);
+          if (safe) this.onText(safe);
+          this.buffer = this.buffer.slice(this.buffer.length - partialTag);
+          break;
+        }
+
+        this.onText(this.buffer);
+        this.buffer = '';
+      } else {
+        const thinkEnd = this.buffer.indexOf('</think>');
+        if (thinkEnd !== -1) {
+          const inside = this.buffer.slice(0, thinkEnd);
+          if (inside && this.onThinking) this.onThinking(inside);
+          this.buffer = this.buffer.slice(thinkEnd + 8);
+          this.inThink = false;
+          continue;
+        }
+
+        const partialTag = this.findPartialEndTag(this.buffer);
+        if (partialTag > 0) {
+          const safe = this.buffer.slice(0, this.buffer.length - partialTag);
+          if (safe && this.onThinking) this.onThinking(safe);
+          this.buffer = this.buffer.slice(this.buffer.length - partialTag);
+          break;
+        }
+
+        if (this.onThinking) this.onThinking(this.buffer);
+        this.buffer = '';
+      }
+    }
+  }
+
+  flush() {
+    if (this.buffer) {
+      if (this.inThink && this.onThinking) {
+        this.onThinking(this.buffer);
+      } else {
+        this.onText(this.buffer);
+      }
+      this.buffer = '';
+    }
+  }
+
+  private findPartialStartTag(str: string): number {
+    const tag = '<think>';
+    for (let len = Math.min(str.length, tag.length - 1); len >= 1; len--) {
+      if (str.endsWith(tag.slice(0, len))) {
+        return len;
+      }
+    }
+    return 0;
+  }
+
+  private findPartialEndTag(str: string): number {
+    const tag = '</think>';
+    for (let len = Math.min(str.length, tag.length - 1); len >= 1; len--) {
+      if (str.endsWith(tag.slice(0, len))) {
+        return len;
+      }
+    }
+    return 0;
+  }
 }
 
 export async function ensureOllamaRunning(
@@ -131,7 +229,7 @@ export async function generateCompletion(
 
   for (const model of modelsToTry) {
     try {
-      const response = await client.chat({
+      const response = (await (client as any).chat({
         model,
         messages,
         options: {
@@ -141,7 +239,8 @@ export async function generateCompletion(
           num_predict: options.num_predict ?? 2048,
           stop: options.stop,
         },
-      });
+        think: options.think ?? false,
+      })) as { message: { content: string } };
       return response.message.content;
     } catch (error: any) {
       console.warn(`Ollama completion failed with model ${model}, trying fallback...`, error);
@@ -171,7 +270,8 @@ export async function generateCompletion(
 export async function generateStreamCompletion(
   messages: OllamaMessage[],
   options: OllamaOptions = {},
-  onChunk: (chunk: string) => void
+  onChunk: (chunk: string) => void,
+  onThinking?: (thinkingChunk: string) => void
 ): Promise<string> {
   const activeHost = resolveOllamaHost(options.host);
   const client = (options.host || options.apiKey)
@@ -191,7 +291,15 @@ export async function generateStreamCompletion(
   for (const model of modelsToTry) {
     try {
       let fullContent = '';
-      const stream = await client.chat({
+      const parser = new ThinkingStreamParser(
+        (chunk) => {
+          fullContent += chunk;
+          onChunk(chunk);
+        },
+        onThinking
+      );
+
+      const chatParams: any = {
         model,
         messages,
         options: {
@@ -202,16 +310,29 @@ export async function generateStreamCompletion(
           stop: options.stop,
         },
         stream: true,
-      });
+      };
 
-      for await (const chunk of stream) {
-        const content = chunk.message.content;
-        fullContent += content;
-        onChunk(content);
+      if (options.think !== undefined) {
+        chatParams.think = options.think;
       }
 
+      const stream = await client.chat(chatParams);
+
+      for await (const chunk of stream) {
+        if (options.signal?.aborted) {
+          break;
+        }
+        const thinkingField = (chunk.message as any)?.thinking;
+        const content = chunk.message.content || '';
+        parser.feed(content, thinkingField);
+      }
+
+      parser.flush();
       return fullContent;
     } catch (error: any) {
+      if (options.signal?.aborted) {
+        return '';
+      }
       console.warn(`Ollama stream failed with model ${model}, trying fallback...`, error);
       lastError = error;
       if (error?.code === 'ECONNREFUSED' || error?.cause?.code === 'ECONNREFUSED') {

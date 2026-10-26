@@ -729,65 +729,177 @@ export function DraftPreview({
     </div>
   );
 
-  const renderLinkedInPost = () => (
-    <div className="max-w-2xl mx-auto bg-card rounded-none border border-border shadow-[4px_4px_0_0_var(--border)] overflow-hidden">
-      <div className="p-4 border-b border-border flex items-center gap-3">
-        <div className="w-10 h-10 rounded-none border border-border bg-surface flex items-center justify-center font-mono">
-          <span className="text-primary font-bold">U</span>
-        </div>
-        <div>
-          <p className="font-semibold text-sm">Your Name</p>
-          <p className="text-xs font-mono text-muted-foreground">Just now</p>
-        </div>
-      </div>
+  const renderLinkedInPost = () => {
+    const isCarousel = format === 'carousel' || slides.length > 1;
+    const currentSlide = slides[activeSlide] || slides[0];
 
-      <div className="p-4">
-        <p className="whitespace-pre-wrap mb-4 font-sans text-sm">{caption}</p>
-
-        {slides[0]?.imageUrl && (
-          <div className="rounded-none border border-border overflow-hidden mb-4">
-            {imageLoading[slides[0].id] ? (
-              <div className="aspect-video flex items-center justify-center bg-surface">
-                <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-              </div>
-            ) : (
-              <div className="relative aspect-video">
-                <Image
-                  src={slides[0].imageUrl!}
-                  alt={altTexts[0] || 'LinkedIn Post Image'}
-                  fill
-                  className="object-cover"
-                  onLoad={() => handleImageLoad(slides[0].id)}
-                  onError={() => handleImageError(slides[0].id)}
-                />
-              </div>
-            )}
+    return (
+      <div className="max-w-2xl mx-auto bg-card rounded-none border border-border shadow-[4px_4px_0_0_var(--border)] overflow-hidden">
+        {/* Author Header */}
+        <div className="p-4 border-b border-border flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-none border border-border bg-surface flex items-center justify-center font-mono">
+              <span className="text-primary font-bold">U</span>
+            </div>
+            <div>
+              <p className="font-semibold text-sm">Your Name</p>
+              <p className="text-xs text-muted-foreground font-mono">Engineering & Tech Insights • Just now</p>
+            </div>
           </div>
-        )}
+          <span className="text-xs font-mono px-2 py-0.5 border border-border bg-surface text-muted-foreground uppercase">
+            {isCarousel ? 'Document Carousel' : format === 'text' ? 'Text Post' : 'Image Post'}
+          </span>
+        </div>
 
-        <div className="flex flex-wrap gap-1">
-          {hashtags.map((tag, idx) => (
-            <span
-              key={idx}
-              className="px-2 py-0.5 text-xs font-mono bg-surface text-foreground dark:text-primary border border-border rounded-none cursor-pointer hover:border-foreground dark:hover:border-primary"
-              onClick={() => copyToClipboard(tag, `hashtag-${idx}`)}
-            >
-              {copiedField === `hashtag-${idx}` ? <Check className="inline h-3 w-3 ml-1" /> : tag}
-            </span>
-          ))}
+        {/* Post Text Body */}
+        <div className="p-4 space-y-4">
+          <p className="whitespace-pre-wrap font-sans text-sm leading-relaxed">{caption}</p>
+
+          {/* LinkedIn Document Carousel Player */}
+          {isCarousel ? (
+            <div className="rounded-none border border-border overflow-hidden bg-black/90 shadow-sm">
+              {/* Document Header Bar */}
+              <div className="px-3.5 py-2.5 bg-black/80 border-b border-white/10 flex items-center justify-between text-white text-xs font-mono">
+                <div className="flex items-center gap-2 min-w-0">
+                  <FileText className="h-4 w-4 text-primary shrink-0" />
+                  <span className="truncate font-semibold text-white/90">
+                    {post.title || 'Technical Document Breakdown'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0 bg-white/10 px-2 py-0.5 rounded-none border border-white/10">
+                  <span className="text-white/80">{activeSlide + 1} / {slides.length}</span>
+                </div>
+              </div>
+
+              {/* Main Slide Viewer Canvas (4:5 Aspect Ratio) */}
+              <div className="relative w-full aspect-[4/5] bg-[#0c0d12] flex items-center justify-center overflow-hidden">
+                {isCurrentSlideGenerating || imageLoading[currentSlide?.id || ''] ? (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/80 text-white gap-2 z-10">
+                    <Loader2 className="h-8 w-8 animate-spin text-primary" />
+                    <p className="text-xs text-muted-foreground animate-pulse font-mono">
+                      Rendering Slide {activeSlide + 1} card...
+                    </p>
+                  </div>
+                ) : currentSlide?.imageUrl ? (
+                  <Image
+                    src={currentSlide.imageUrl}
+                    alt={altTexts[activeSlide] || `Slide ${activeSlide + 1}`}
+                    fill
+                    sizes="(max-width: 768px) 100vw, 600px"
+                    className="object-contain"
+                    onLoad={() => handleImageLoad(currentSlide.id)}
+                    onError={() => handleImageError(currentSlide.id)}
+                  />
+                ) : (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center text-muted-foreground p-6 text-center">
+                    <ImageIcon className="h-10 w-10 text-muted-foreground/40 mb-2" />
+                    <p className="text-xs font-medium text-muted-foreground mb-3 font-mono">
+                      Slide {activeSlide + 1} card not generated
+                    </p>
+                    <Button
+                      size="sm"
+                      onClick={() => handleGenerateImage(currentSlide?.id)}
+                      disabled={generatingSlideId !== null}
+                      className="gap-1.5 text-xs font-mono font-bold bg-primary text-primary-foreground border border-primary hover:opacity-90 rounded-none"
+                    >
+                      <ImageIcon className="h-3.5 w-3.5" />
+                      Render Slide {activeSlide + 1} Card
+                    </Button>
+                  </div>
+                )}
+
+                {/* Left/Right Navigation Buttons */}
+                <button
+                  type="button"
+                  onClick={() => setActiveSlide((prev) => (prev === 0 ? slides.length - 1 : prev - 1))}
+                  className="absolute left-2.5 top-1/2 -translate-y-1/2 p-2 bg-black/75 hover:bg-black text-white rounded-none border border-white/20 transition-all z-20 cursor-pointer shadow-lg"
+                  aria-label="Previous slide"
+                >
+                  <ChevronLeft className="h-5 w-5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveSlide((prev) => (prev === slides.length - 1 ? 0 : prev + 1))}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-2 bg-black/75 hover:bg-black text-white rounded-none border border-white/20 transition-all z-20 cursor-pointer shadow-lg"
+                  aria-label="Next slide"
+                >
+                  <ChevronRight className="h-5 w-5" />
+                </button>
+              </div>
+
+              {/* Document Footer Bar & Scrubber */}
+              <div className="px-3.5 py-2 bg-black/85 border-t border-white/10 flex items-center justify-between text-xs font-mono text-white/70">
+                <div className="flex items-center gap-1.5 overflow-x-auto py-1 max-w-[70%]">
+                  {slides.map((_, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => setActiveSlide(idx)}
+                      className={cn(
+                        'px-2 py-0.5 text-[10px] font-mono transition-all border',
+                        idx === activeSlide
+                          ? 'border-primary bg-primary text-primary-foreground font-bold'
+                          : 'border-white/20 bg-white/5 text-white/70 hover:bg-white/15'
+                      )}
+                    >
+                      {idx + 1}
+                    </button>
+                  ))}
+                </div>
+                <span className="text-[11px] text-white/60">
+                  Slide {activeSlide + 1} of {slides.length}
+                </span>
+              </div>
+            </div>
+          ) : slides[0]?.imageUrl ? (
+            /* Single Image Preview */
+            <div className="rounded-none border border-border overflow-hidden">
+              {imageLoading[slides[0].id] ? (
+                <div className="aspect-video flex items-center justify-center bg-surface">
+                  <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+                </div>
+              ) : (
+                <div className="relative aspect-video">
+                  <Image
+                    src={slides[0].imageUrl}
+                    alt={altTexts[0] || 'LinkedIn Post Image'}
+                    fill
+                    className="object-cover"
+                    onLoad={() => handleImageLoad(slides[0].id)}
+                    onError={() => handleImageError(slides[0].id)}
+                  />
+                </div>
+              )}
+            </div>
+          ) : null}
+
+          {/* Hashtags */}
+          <div className="flex flex-wrap gap-1.5 pt-1">
+            {hashtags.map((tag, idx) => (
+              <span
+                key={idx}
+                className="px-2 py-0.5 text-xs font-mono bg-surface text-foreground dark:text-primary border border-border rounded-none cursor-pointer hover:border-foreground dark:hover:border-primary"
+                onClick={() => copyToClipboard(tag, `hashtag-${idx}`)}
+              >
+                {copiedField === `hashtag-${idx}` ? <Check className="inline h-3 w-3 ml-1" /> : tag}
+              </span>
+            ))}
+          </div>
+        </div>
+
+        {/* Engagement Footer */}
+        <div className="p-4 border-t flex items-center justify-between text-xs font-mono text-muted-foreground bg-surface/50">
+          <span>{isCarousel ? `${slides.length}-Slide Document` : format === 'text' ? 'Text Commentary' : 'Image Post'}</span>
+          <div className="flex gap-4">
+            <button type="button" className="hover:text-foreground dark:hover:text-primary transition-colors">Like</button>
+            <button type="button" className="hover:text-foreground dark:hover:text-primary transition-colors">Comment</button>
+            <button type="button" className="hover:text-foreground dark:hover:text-primary transition-colors">Repost</button>
+            <button type="button" className="hover:text-foreground dark:hover:text-primary transition-colors">Send</button>
+          </div>
         </div>
       </div>
-
-      <div className="p-4 border-t flex items-center justify-between text-sm text-muted-foreground">
-        <span>{format === 'text' ? 'Text Post' : 'Image Post'}</span>
-        <div className="flex gap-4">
-          <button className="flex items-center gap-1 hover:text-foreground dark:hover:text-primary">Like</button>
-          <button className="flex items-center gap-1 hover:text-foreground dark:hover:text-primary">Comment</button>
-          <button className="flex items-center gap-1 hover:text-foreground dark:hover:text-primary">Share</button>
-        </div>
-      </div>
-    </div>
-  );
+    );
+  };
 
   const isVideo = post.content?.format === 'video' || !!post.content?.reel;
   const isSingleImage = post.content?.format === 'single-image' || (!isVideo && slides.length <= 1);

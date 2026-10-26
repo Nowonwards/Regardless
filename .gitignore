@@ -45,6 +45,8 @@ Thumbs.db
 scratch/
 public/reels/*
 !public/reels/.gitkeep
+public/uploads/*
+!public/uploads/.gitkeep
 
 
 # IDE & Editor files

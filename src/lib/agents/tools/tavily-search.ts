@@ -193,7 +193,8 @@ export const tavilySearchTool = tool(
  * Uses the LLM to intelligently decide whether internet search is needed and generate the single optimal search query
  */
 export async function determineSearchQueryWithLLM(
-  message: string
+  message: string,
+  userId?: string
 ): Promise<{ needed: boolean; query: string }> {
   try {
     const systemPrompt = `You are an expert search query formulation specialist for tech news and social media ideation.
@@ -207,9 +208,22 @@ Analyze the user request and determine:
 Respond ONLY with valid JSON in this exact structure:
 {"needed": true, "query": "exact search query"}`;
 
+    const { getResolvedAiCredentials } = await import('@/lib/ai-config');
+    const creds = userId ? await getResolvedAiCredentials(userId) : null;
     const { generateGeminiText } = await import('@/lib/composio');
-    const geminiRaw = await generateGeminiText(message, systemPrompt);
-    let raw = geminiRaw || '';
+
+    let raw = '';
+
+    if (
+      creds?.routing.textProvider === 'composio_gemini' ||
+      (!creds?.ollamaApiKey && creds?.composioApiKey)
+    ) {
+      try {
+        raw = (await generateGeminiText(message, systemPrompt, userId)) || '';
+      } catch (geminiErr) {
+        console.warn('[Tavily] Gemini query formulation failed:', geminiErr);
+      }
+    }
 
     if (!raw) {
       try {
@@ -219,9 +233,17 @@ Respond ONLY with valid JSON in this exact structure:
             { role: 'system', content: systemPrompt },
             { role: 'user', content: message },
           ],
-          { temperature: 0.1, num_predict: 80 }
+          {
+            apiKey: creds?.ollamaApiKey || undefined,
+            host: creds?.ollamaBaseUrl,
+            model: creds?.ollamaModel,
+            temperature: 0.1,
+            num_predict: 80,
+          }
         );
-      } catch {}
+      } catch (ollamaErr) {
+        console.warn('[Tavily] Ollama query formulation failed:', ollamaErr);
+      }
     }
 
     const jsonMatch = raw.match(/\{[\s\S]*?\}/);

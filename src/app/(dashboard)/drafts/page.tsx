@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { DraftsList } from '@/components/drafts/DraftsList';
+import { useToast } from '@/hooks/use-toast';
 import { Platform, PostStatus, PostWithRelations } from '@/types';
 
 interface PostWithRelationsExtended extends PostWithRelations {
@@ -9,6 +10,7 @@ interface PostWithRelationsExtended extends PostWithRelations {
 }
 
 export default function DraftsPage() {
+  const { toast } = useToast();
   const [posts, setPosts] = useState<PostWithRelationsExtended[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
@@ -102,10 +104,19 @@ export default function DraftsPage() {
         );
       }
       if (!data.success && data.error) {
-        alert(data.error);
+        toast({
+          title: 'Publishing Failed',
+          description: data.error,
+          variant: 'destructive',
+        });
       }
     } catch (error) {
       console.error('Publishing failed:', error);
+      toast({
+        title: 'Publishing Error',
+        description: 'An unexpected network error occurred while publishing.',
+        variant: 'destructive',
+      });
     }
   };
 

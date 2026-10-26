@@ -2,7 +2,6 @@
 
 import { useState, useEffect, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
-import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -11,12 +10,15 @@ import { Switch } from '@/components/ui/switch';
 import { Separator } from '@/components/ui/separator';
 import { PlatformConnections } from '@/components/platform/PlatformConnections';
 import { AiProvidersTab } from '@/components/settings/AiProvidersTab';
-import { User, Bell, Shield, Key, Palette, Database, Loader2, Sparkles } from 'lucide-react';
+import { Bell, Shield, Key, Palette, Database, Loader2 } from 'lucide-react';
 import { useTheme } from '@/components/theme-provider';
+import { useToast } from '@/hooks/use-toast';
+import { cn } from '@/lib/utils';
 import { Platform } from '@/types';
 
 function SettingsPageInner() {
   const { theme, setTheme, isDark } = useTheme();
+  const { toast } = useToast();
   const searchParams = useSearchParams();
   const router = useRouter();
   const tabParam = searchParams.get('tab');
@@ -86,11 +88,19 @@ function SettingsPageInner() {
       if (data.authUrl) {
         window.location.href = data.authUrl;
       } else if (data.error) {
-        alert(`Failed to connect ${platform}: ${data.error}`);
+        toast({
+          title: `Failed to connect ${platform}`,
+          description: data.error,
+          variant: 'destructive',
+        });
       }
     } catch (error) {
       console.error('Connect failed:', error);
-      alert(`Network error connecting to ${platform}`);
+      toast({
+        title: `Connection Error`,
+        description: `Network error connecting to ${platform}`,
+        variant: 'destructive',
+      });
     }
   };
 
@@ -119,26 +129,57 @@ function SettingsPageInner() {
     }
   };
 
+  const SETTINGS_TABS = [
+    { id: 'profile', label: 'Profile' },
+    { id: 'platforms', label: 'Platforms' },
+    { id: 'ai', label: 'AI providers' },
+    { id: 'notifications', label: 'Notifications' },
+    { id: 'advanced', label: 'Advanced' },
+  ];
+
   return (
-    <div className="max-w-4xl space-y-6">
-      <div>
-        <h1 className="text-3xl font-extrabold tracking-tight">Settings</h1>
-        <p className="text-sm text-muted-foreground">Manage your account and preferences</p>
+    <div className="max-w-[1160px] w-full mx-auto px-4 sm:px-7 py-6 sm:py-7">
+      <h1 className="font-sans font-black text-[clamp(32px,4.4vw,48px)] tracking-[-0.035em] leading-none mb-1.5 text-foreground">
+        Settings
+      </h1>
+      <p className="text-[var(--dim)] mb-5.5 text-sm font-sans">
+        Manage your account and preferences.
+      </p>
+
+      {/* Segmented tab control matching reference */}
+      <div
+        className="flex border-2 border-border bg-card overflow-x-auto mb-7 w-max max-w-full no-scrollbar select-none"
+        role="tablist"
+        aria-label="Settings navigation"
+      >
+        {SETTINGS_TABS.map((tab, idx) => {
+          const isSelected = activeTab === tab.id;
+          const isLast = idx === SETTINGS_TABS.length - 1;
+          return (
+            <button
+              key={tab.id}
+              role="tab"
+              aria-selected={isSelected}
+              onClick={() => {
+                setActiveTab(tab.id);
+                router.replace(`/settings?tab=${tab.id}`, { scroll: false });
+              }}
+              className={cn(
+                'flex items-center gap-2 px-[18px] py-[9px] font-sans font-bold text-sm cursor-pointer whitespace-nowrap transition-none focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2',
+                !isLast && 'border-r-2 border-border',
+                isSelected
+                  ? 'bg-foreground text-background'
+                  : 'bg-card text-foreground hover:bg-muted'
+              )}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
       </div>
 
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-        <TabsList className="grid w-full grid-cols-5">
-          <TabsTrigger value="profile">Profile</TabsTrigger>
-          <TabsTrigger value="platforms">Platforms</TabsTrigger>
-          <TabsTrigger value="ai" className="flex items-center gap-1.5">
-            <Sparkles className="h-3.5 w-3.5" />
-            AI Providers
-          </TabsTrigger>
-          <TabsTrigger value="notifications">Notifications</TabsTrigger>
-          <TabsTrigger value="advanced">Advanced</TabsTrigger>
-        </TabsList>
-
-        <TabsContent value="profile" className="space-y-6">
+      {activeTab === 'profile' && (
+        <div className="space-y-6">
           <Card>
             <CardHeader>
               <CardTitle>Profile</CardTitle>
@@ -189,9 +230,11 @@ function SettingsPageInner() {
               </div>
             </CardContent>
           </Card>
-        </TabsContent>
+        </div>
+      )}
 
-        <TabsContent value="platforms" className="space-y-6">
+      {activeTab === 'platforms' && (
+        <div className="space-y-6">
           {loading ? (
             <Card>
               <CardContent className="flex items-center justify-center h-64">
@@ -207,13 +250,17 @@ function SettingsPageInner() {
               onRefresh={handleRefresh}
             />
           )}
-        </TabsContent>
+        </div>
+      )}
 
-        <TabsContent value="ai" className="space-y-6">
+      {activeTab === 'ai' && (
+        <div className="space-y-6">
           <AiProvidersTab />
-        </TabsContent>
+        </div>
+      )}
 
-        <TabsContent value="notifications" className="space-y-6">
+      {activeTab === 'notifications' && (
+        <div className="space-y-6">
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
@@ -240,9 +287,11 @@ function SettingsPageInner() {
               ))}
             </CardContent>
           </Card>
-        </TabsContent>
+        </div>
+      )}
 
-        <TabsContent value="advanced" className="space-y-6">
+      {activeTab === 'advanced' && (
+        <div className="space-y-6">
           <Card>
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
@@ -349,8 +398,8 @@ function SettingsPageInner() {
               </div>
             </CardContent>
           </Card>
-        </TabsContent>
-      </Tabs>
+        </div>
+      )}
     </div>
   );
 }

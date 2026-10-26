@@ -11,6 +11,22 @@ const execFileAsync = promisify(execFile);
 const REELS_PUBLIC_DIR = path.join(process.cwd(), 'public', 'reels');
 const AUDIO_PUBLIC_DIR = path.join(process.cwd(), 'public', 'audio');
 
+/**
+ * Resolves the absolute path to the FFmpeg binary.
+ * In Next.js environments, ffmpeg-static can resolve to .next/server/vendor-chunks/ffmpeg
+ * which does not exist on disk, so we verify paths and prioritize the local node_modules binary.
+ */
+export function getFfmpegPath(): string {
+  const localBinary = path.join(process.cwd(), 'node_modules', 'ffmpeg-static', 'ffmpeg');
+  if (fs.existsSync(localBinary)) {
+    return localBinary;
+  }
+  if (ffmpegStatic && typeof ffmpegStatic === 'string' && fs.existsSync(ffmpegStatic)) {
+    return ffmpegStatic;
+  }
+  return 'ffmpeg';
+}
+
 function ensureDir(dirPath: string) {
   if (!fs.existsSync(dirPath)) {
     fs.mkdirSync(dirPath, { recursive: true });
@@ -53,7 +69,7 @@ function wrapText(text: string, maxCharsPerLine = 30): string[] {
  * Gets exact duration in seconds of an audio or video file via FFmpeg stderr analysis
  */
 async function getMediaDuration(filePath: string): Promise<number> {
-  const ffmpegPath = ffmpegStatic || 'ffmpeg';
+  const ffmpegPath = getFfmpegPath();
   try {
     const { stderr } = await execFileAsync(ffmpegPath, ['-i', filePath]);
     const match = (stderr || '').match(/Duration: (\d{2}):(\d{2}):(\d{2}\.\d+)/);
@@ -81,7 +97,7 @@ async function getMediaDuration(filePath: string): Promise<number> {
  * Uses macOS `say` with `Daniel` or fallback system voice, converting to 44.1kHz stereo WAV.
  */
 async function generateSpeechAudio(text: string, outputPath: string): Promise<number> {
-  const ffmpegPath = ffmpegStatic || 'ffmpeg';
+  const ffmpegPath = getFfmpegPath();
   const aiffPath = outputPath.replace(/\.wav$/, '.aiff');
 
   try {
@@ -378,7 +394,7 @@ async function compileSceneVideoClip(
   sceneDuration: number,
   outputClipPath: string
 ): Promise<void> {
-  const ffmpegPath = ffmpegStatic || 'ffmpeg';
+  const ffmpegPath = getFfmpegPath();
   const totalFrames = Math.ceil(sceneDuration * 25);
 
   // Zoompan: slowly pushes in from 1.0x to 1.07x
@@ -492,7 +508,7 @@ export async function generateLocalReelVideo(
   const finalPosterFileName = `reel-${postId}-cover.png`;
   const finalPosterPath = path.join(REELS_PUBLIC_DIR, finalPosterFileName);
 
-  const ffmpegPath = ffmpegStatic || 'ffmpeg';
+  const ffmpegPath = getFfmpegPath();
 
   try {
     const sceneClipPaths: string[] = [];
@@ -577,18 +593,25 @@ export async function generateLocalReelVideo(
   } catch (err) {
     console.error('[ReelGenerator] Failed to compile advanced Reel:', err);
 
-    // Ensure poster exists even on error
+    // If poster was created or first frame exists, preserve cover
     if (!fs.existsSync(finalPosterPath) && fs.existsSync(path.join(tempDir, 'frame-1.png'))) {
       fs.copyFileSync(path.join(tempDir, 'frame-1.png'), finalPosterPath);
     }
 
-    return {
-      videoUrl: `/reels/${finalVideoFileName}`,
-      localFilePath: `public/reels/${finalVideoFileName}`,
-      posterUrl: `/reels/${finalPosterFileName}`,
-      durationSeconds: 40,
-      scenes,
-    };
+    // Only return successful URLs if the video file was actually generated on disk
+    if (fs.existsSync(finalVideoPath)) {
+      return {
+        videoUrl: `/reels/${finalVideoFileName}`,
+        localFilePath: `public/reels/${finalVideoFileName}`,
+        posterUrl: `/reels/${finalPosterFileName}`,
+        durationSeconds: 40,
+        scenes,
+      };
+    }
+
+    throw new Error(
+      `Reel compilation failed: ${err instanceof Error ? err.message : String(err)}`
+    );
   } finally {
     // Clean up temporary work files
     try {

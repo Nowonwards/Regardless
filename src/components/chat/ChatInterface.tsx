@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -11,13 +11,19 @@ import {
   Send,
   Plus,
   ExternalLink,
-  ChevronRight,
   Check,
+  Search,
+  Shuffle,
+  Square,
+  RefreshCw,
 } from 'lucide-react';
 import { Toggle } from '@/components/ui/toggle-switch';
 import { Platform, IdeaContent } from '@/types';
 import { cn } from '@/lib/utils';
 import { ChatSessionSummary } from '@/app/(dashboard)/chat/page';
+import { SuggestionItem, selectCuratedSuggestions } from '@/lib/chat/suggestion-pool';
+import { ThinkingBlock } from './ThinkingBlock';
+import { useChatStream, PipelineStep } from './use-chat-stream';
 
 export interface TavilySource {
   title: string;
@@ -45,6 +51,10 @@ interface ChatMessageItem {
   searchQuery?: string;
   searchAnswer?: string;
   createdAt?: string | Date;
+  thinking?: string;
+  steps?: PipelineStep[];
+  thinkingMs?: number;
+  errorMessage?: string;
 }
 
 interface ChatInterfaceProps {
@@ -60,29 +70,6 @@ interface ChatInterfaceProps {
   onSessionUpdate?: (title: string, newSessionId?: string) => void;
   injectedIdeas?: IdeaContent[];
 }
-
-const SUGGESTION_CARDS = [
-  {
-    title: "Scan today's top AI model releases",
-    description: 'Pulls live headlines and finds the controversial angle.',
-    prompt: "Scan today's top AI model releases, controversies, and product launches.",
-  },
-  {
-    title: '3 hot-take carousels on developer salaries vs AI tooling',
-    description: 'Opinionated hooks, six slides each.',
-    prompt: 'Brainstorm 3 hot-take carousels on developer salaries vs AI tooling with 6 slides each.',
-  },
-  {
-    title: '4 practical Docker and Kubernetes tips',
-    description: 'Short, concrete, code-first slides.',
-    prompt: 'Create 4 practical Docker and Kubernetes tips as short, concrete, code-first slides.',
-  },
-  {
-    title: 'Turn a news URL into a carousel',
-    description: 'Paste a link and get a hook and slide outline.',
-    prompt: 'Help me turn a recent tech news article or URL into an engaging carousel deck.',
-  },
-];
 
 function extractIdeasFromContent(text: string, defaultPlatform: Platform = 'INSTAGRAM'): IdeaContent[] {
   if (!text) return [];
@@ -133,6 +120,43 @@ function cleanAssistantContent(text: string): string {
   return cleaned.trim();
 }
 
+function getRecencyGroup(dateVal: string | Date | undefined): 'Today' | 'Yesterday' | 'Earlier this week' | 'Earlier' {
+  if (!dateVal) return 'Earlier';
+  const date = new Date(dateVal);
+  if (isNaN(date.getTime())) return 'Earlier';
+
+  const now = new Date();
+  const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const dateMidnight = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+
+  const diffDays = Math.round((todayMidnight - dateMidnight) / (1000 * 60 * 60 * 24));
+
+  if (diffDays <= 0) return 'Today';
+  if (diffDays === 1) return 'Yesterday';
+  if (diffDays < 7) return 'Earlier this week';
+  return 'Earlier';
+}
+
+function formatRelativeTime(dateVal: string | Date | undefined): string {
+  if (!dateVal) return '';
+  const date = new Date(dateVal);
+  if (isNaN(date.getTime())) return '';
+
+  const now = Date.now();
+  const diffSec = Math.floor((now - date.getTime()) / 1000);
+
+  if (diffSec < 60) return 'just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHour = Math.floor(diffMin / 60);
+  if (diffHour < 24) return `${diffHour}h ago`;
+  const diffDay = Math.floor(diffHour / 24);
+  if (diffDay < 7) return `${diffDay}d ago`;
+  const diffWeek = Math.floor(diffDay / 7);
+  if (diffWeek < 4) return `${diffWeek}w ago`;
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
 export function ChatInterface({
   sessionId,
   platforms: initialPlatforms,
@@ -176,14 +200,114 @@ export function ChatInterface({
   const [activeSearchSources, setActiveSearchSources] = useState<TavilySource[]>([]);
   const [activeSearchQuery, setActiveSearchQuery] = useState<string>('');
 
+  // Suggestions state
+  const [suggestions, setSuggestions] = useState<SuggestionItem[]>([]);
+  const [isLoadingSuggestions, setIsLoadingSuggestions] = useState<boolean>(true);
+
+  // Stream Hook for typed thinking and step events
+  const streamHook = useChatStream();
+  const lastUserPromptRef = useRef<string>('');
+
   // Selected ideas for drafting
-  const [selectedIdeaIds, setSelectedIdeaIds] = useState<string[]>([]);
+  const [selectedIdeaIds, setSelectedIdeaIds] = useState<Set<string>>(new Set());
   const [isDraftingBatch, setIsDraftingBatch] = useState(false);
+  const [draftProgress, setDraftProgress] = useState<{
+    isDrafting: boolean;
+    isDone: boolean;
+    steps: PipelineStep[];
+    startTime: number | null;
+  }>({
+    isDrafting: false,
+    isDone: false,
+    steps: [],
+    startTime: null,
+  });
   const [usedIdeas, setUsedIdeas] = useState<UsedIdeaInfo[]>([]);
+
+  // Fetch dynamic suggestions from API on mount, with 2.5s fallback to pool
+  const fetchSuggestions = useCallback(
+    async (currentExclude: string[] = []) => {
+      setIsLoadingSuggestions(true);
+      let resolved = false;
+
+      // 2.5s timeout: swap in curated pool client-side so screen is never empty
+      const timer = setTimeout(() => {
+        if (!resolved) {
+          resolved = true;
+          const fallback = selectCuratedSuggestions(currentExclude);
+          setSuggestions(fallback);
+          setIsLoadingSuggestions(false);
+        }
+      }, 2500);
+
+      try {
+        const params = new URLSearchParams();
+        if (currentExclude.length > 0) {
+          params.set('exclude', currentExclude.join(','));
+        }
+        params.set('news', searchNews ? '1' : '0');
+        if (selectedPlatforms.length > 0) {
+          params.set('channels', selectedPlatforms.join(','));
+        }
+
+        const res = await fetch(`/api/chat/suggestions?${params.toString()}`);
+        if (res.ok) {
+          const data = await res.json();
+          if (!resolved && Array.isArray(data.suggestions) && data.suggestions.length === 4) {
+            resolved = true;
+            clearTimeout(timer);
+            setSuggestions(data.suggestions);
+            setIsLoadingSuggestions(false);
+
+            try {
+              const titles = data.suggestions.map((s: any) => s.title);
+              sessionStorage.setItem('regardless:lastSuggestions', JSON.stringify(titles));
+            } catch {
+              // Ignore sessionStorage error
+            }
+            return;
+          }
+        }
+      } catch (err) {
+        console.warn('Failed to fetch suggestions from API:', err);
+      }
+
+      if (!resolved) {
+        resolved = true;
+        clearTimeout(timer);
+        const fallback = selectCuratedSuggestions(currentExclude);
+        setSuggestions(fallback);
+        setIsLoadingSuggestions(false);
+      }
+    },
+    [searchNews, selectedPlatforms]
+  );
+
+  useEffect(() => {
+    let exclude: string[] = [];
+    try {
+      const stored = sessionStorage.getItem('regardless:lastSuggestions');
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed)) {
+          exclude = parsed.filter((t) => typeof t === 'string');
+        }
+      }
+    } catch {}
+
+    fetchSuggestions(exclude);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []); // Only on mount
+
+  const handleShuffleSuggestions = () => {
+    if (isLoadingSuggestions) return;
+    const currentTitles = suggestions.map((s) => s.title);
+    fetchSuggestions(currentTitles);
+  };
 
   // Auto-scroll inside messages container only (never scrolling parent containers or window)
   const scrollToBottom = (behavior: ScrollBehavior = 'smooth') => {
-    if (messagesContainerRef.current) {
+    if (messagesContainerRef.current && typeof messagesContainerRef.current.scrollTo === 'function') {
       messagesContainerRef.current.scrollTo({
         top: messagesContainerRef.current.scrollHeight,
         behavior,
@@ -211,7 +335,7 @@ export function ChatInterface({
   useEffect(() => {
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
-      const newHeight = Math.min(160, Math.max(64, textareaRef.current.scrollHeight));
+      const newHeight = Math.min(200, Math.max(64, textareaRef.current.scrollHeight));
       textareaRef.current.style.height = `${newHeight}px`;
     }
   }, [inputMessage]);
@@ -221,7 +345,7 @@ export function ChatInterface({
     setStreamingContent('');
     setActiveSearchSources([]);
     setActiveSearchQuery('');
-    setSelectedIdeaIds([]);
+    setSelectedIdeaIds(new Set());
 
     if (!sessionId || sessionId === 'new') {
       setUsedIdeas([]);
@@ -283,7 +407,7 @@ export function ChatInterface({
         createdAt: new Date(),
       };
       setMessages((prev) => [...prev, newMsg]);
-      setSelectedIdeaIds(injectedIdeas.map((i) => i.id));
+      setSelectedIdeaIds(new Set(injectedIdeas.map((i) => i.id)));
     }
   }, [injectedIdeas]);
 
@@ -305,15 +429,22 @@ export function ChatInterface({
   };
 
   const toggleIdeaSelection = (id: string) => {
-    setSelectedIdeaIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-    );
+    setSelectedIdeaIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
   };
 
   const handleSendMessage = async (customPrompt?: string) => {
     const textToSend = (customPrompt || inputMessage).trim();
     if (!textToSend || isGenerating) return;
 
+    lastUserPromptRef.current = textToSend;
     setInputMessage('');
 
     const userMessage: ChatMessageItem = {
@@ -328,10 +459,15 @@ export function ChatInterface({
     setStreamingContent('');
     setActiveSearchSources([]);
     setActiveSearchQuery('');
+    streamHook.resetStream();
+
+    const abortController = new AbortController();
+    streamHook.abortControllerRef.current = abortController;
 
     let latestSources: TavilySource[] = [];
     let latestQuery = '';
     let latestAnswer = '';
+    let fullContent = '';
 
     try {
       const response = await fetch('/api/chat', {
@@ -344,26 +480,43 @@ export function ChatInterface({
           dateRange,
           searchNews,
         }),
+        signal: abortController.signal,
       });
 
-      if (!response.ok) throw new Error('Failed to generate response');
+      if (!response.ok) {
+        let errMessage = `Generation failed (HTTP ${response.status})`;
+        try {
+          const errData = await response.json();
+          if (errData.message || errData.error) {
+            errMessage = errData.message || errData.error;
+          }
+        } catch {
+          // Non-JSON response
+        }
+        throw new Error(errMessage);
+      }
 
       const reader = response.body?.getReader();
       const decoder = new TextDecoder();
-      let fullContent = '';
       let streamError: string | null = null;
+      let buffer = '';
 
       if (reader) {
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
 
-          const chunk = decoder.decode(value);
-          const lines = chunk.split('\n').filter((l) => l.startsWith('data: '));
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop() || '';
 
-          for (const line of lines) {
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line || !line.startsWith('data:')) continue;
+            streamHook.processLine(line);
+
             try {
-              const data = JSON.parse(line.slice(6));
+              const data = JSON.parse(line.slice(5).trim());
               if (data.type === 'session_info') {
                 if (data.sessionId && onSessionUpdate) {
                   onSessionUpdate(data.title || 'Chat', data.sessionId);
@@ -374,8 +527,8 @@ export function ChatInterface({
                 latestAnswer = data.answer || '';
                 setActiveSearchSources(latestSources);
                 setActiveSearchQuery(latestQuery);
-              } else if (data.chunk || data.type === 'chunk') {
-                fullContent += data.chunk || '';
+              } else if (data.type === 'text' || data.type === 'chunk' || data.chunk) {
+                fullContent += data.delta || data.chunk || '';
                 setStreamingContent(fullContent);
               } else if (data.done || data.type === 'done') {
                 if (data.sources && latestSources.length === 0) {
@@ -384,8 +537,8 @@ export function ChatInterface({
                 if (data.sessionId && onSessionUpdate) {
                   onSessionUpdate(data.title || 'Chat', data.sessionId);
                 }
-              } else if (data.error) {
-                streamError = data.error;
+              } else if (data.error || data.type === 'error') {
+                streamError = data.message || data.error;
               }
             } catch {
               // Ignore boundary parse errors
@@ -398,6 +551,8 @@ export function ChatInterface({
         throw new Error(streamError);
       }
 
+      streamHook.flushBatchedDeltas();
+
       const extractedIdeas = extractIdeasFromContent(fullContent);
       const cleaned = cleanAssistantContent(fullContent);
 
@@ -409,6 +564,9 @@ export function ChatInterface({
         searchSources: latestSources,
         searchQuery: latestQuery,
         searchAnswer: latestAnswer,
+        thinking: streamHook.state.thinking,
+        steps: streamHook.state.steps,
+        thinkingMs: streamHook.state.thinkingMs,
         createdAt: new Date(),
       };
 
@@ -420,15 +578,53 @@ export function ChatInterface({
       if (extractedIdeas.length > 0 && onIdeasGenerated) {
         onIdeasGenerated(extractedIdeas);
       }
-    } catch (err) {
+    } catch (err: any) {
+      if (err?.name === 'AbortError' || abortController.signal.aborted) {
+        // User clicked Stop
+        const partial = cleanAssistantContent(fullContent);
+        const extracted = extractIdeasFromContent(fullContent);
+        const stoppedMessage: ChatMessageItem = {
+          id: `assistant-${Date.now()}`,
+          role: 'assistant',
+          content: partial || 'Generation stopped by user.',
+          ideas: extracted,
+          searchSources: latestSources,
+          searchQuery: latestQuery,
+          searchAnswer: latestAnswer,
+          thinking: streamHook.state.thinking,
+          steps: streamHook.state.steps.map((s) =>
+            s.status === 'running' ? { ...s, status: 'done' as const, detail: 'Stopped' } : s
+          ),
+          thinkingMs: streamHook.state.thinkingMs,
+          createdAt: new Date(),
+        };
+        setMessages((prev) => [...prev, stoppedMessage]);
+        return;
+      }
+
       console.error('Chat error:', err);
       const errMsg = err instanceof Error ? err.message : 'Unknown error';
+      const isAiProvider =
+        errMsg.toLowerCase().includes('provider') ||
+        errMsg.toLowerCase().includes('api key') ||
+        errMsg.toLowerCase().includes('ollama') ||
+        errMsg.toLowerCase().includes('composio');
+
+      const formattedContent = isAiProvider
+        ? `⚠️ **AI Provider Notice:**\n\n${errMsg}\n\nPlease visit [Settings > AI Providers](/settings?tab=ai) to connect or update your API key.`
+        : `Sorry, I encountered an error while processing that request: ${errMsg}`;
+
       setMessages((prev) => [
         ...prev,
         {
           id: `error-${Date.now()}`,
           role: 'assistant',
-          content: `Sorry, I encountered an error while processing that request: ${errMsg}`,
+          content: formattedContent,
+          errorMessage: errMsg,
+          steps: streamHook.state.steps,
+          thinking: streamHook.state.thinking,
+          thinkingMs: streamHook.state.thinkingMs,
+          createdAt: new Date(),
         },
       ]);
     } finally {
@@ -439,12 +635,49 @@ export function ChatInterface({
     }
   };
 
+  const handleStopStreaming = () => {
+    if (streamHook.abortControllerRef.current) {
+      streamHook.stopStream();
+    }
+  };
+
+  const handleRetry = (errorMsgId?: string) => {
+    if (errorMsgId) {
+      setMessages((prev) => prev.filter((m) => m.id !== errorMsgId));
+    }
+    const promptToRetry = lastUserPromptRef.current;
+    if (promptToRetry) {
+      handleSendMessage(promptToRetry);
+    }
+  };
+
   const handleGenerateDrafts = async () => {
     const allIdeas = messages.flatMap((m) => m.ideas || []);
-    const targetIdeas = allIdeas.filter((i) => selectedIdeaIds.includes(i.id));
+    const targetIdeas = allIdeas.filter((i) => selectedIdeaIds.has(i.id));
     if (targetIdeas.length === 0) return;
 
     setIsDraftingBatch(true);
+    const startTime = Date.now();
+    setDraftProgress({
+      isDrafting: true,
+      isDone: false,
+      startTime,
+      steps: [
+        {
+          id: 'draft_llm',
+          label: `Writing drafts for ${targetIdeas.length} selected idea${targetIdeas.length > 1 ? 's' : ''}`,
+          status: 'running',
+          detail: 'Generating hooks & slide outlines',
+        },
+        {
+          id: 'draft_slides',
+          label: 'Generating slide graphics & visual layouts',
+          status: 'running',
+          detail: 'OG Typography / AI image rendering',
+        },
+      ],
+    });
+
     const currentSessionId = sessionId && sessionId !== 'new' ? sessionId : undefined;
 
     try {
@@ -459,6 +692,13 @@ export function ChatInterface({
       });
 
       if (res.ok) {
+        setDraftProgress((prev) => ({
+          ...prev,
+          isDrafting: false,
+          isDone: true,
+          steps: prev.steps.map((s) => ({ ...s, status: 'done' as const })),
+        }));
+
         const newlyUsed: UsedIdeaInfo[] = targetIdeas.map((i) => ({
           title: i.title,
           status: 'DRAFTED',
@@ -471,11 +711,24 @@ export function ChatInterface({
           newlyUsed.forEach((item) => map.set(item.title.toLowerCase(), item));
           return Array.from(map.values());
         });
-        setSelectedIdeaIds((prev) => prev.filter((id) => !targetIdeas.some((t) => t.id === id)));
+        setSelectedIdeaIds((prev) => {
+          const next = new Set(prev);
+          for (const t of targetIdeas) {
+            next.delete(t.id);
+          }
+          return next;
+        });
         router.push('/drafts');
+      } else {
+        throw new Error('Draft creation failed');
       }
     } catch (err) {
       console.error('Draft generation error:', err);
+      setDraftProgress((prev) => ({
+        ...prev,
+        isDrafting: false,
+        steps: prev.steps.map((s) => ({ ...s, status: 'error' as const, detail: 'Failed' })),
+      }));
     } finally {
       setIsDraftingBatch(false);
     }
@@ -498,12 +751,36 @@ export function ChatInterface({
   const setupSummary = `${platformSummary || 'No channel'} · live news ${searchNews ? 'on' : 'off'}`;
 
   const allAvailableIdeas = messages.flatMap((m) => m.ideas || []);
-  const selectedCount = selectedIdeaIds.length;
+  const selectedCount = selectedIdeaIds.size;
+
+  const [chatFilter, setChatFilter] = useState('');
+
+  const filteredSessions = useMemo(() => {
+    const q = chatFilter.trim().toLowerCase();
+    if (!q) return sessions;
+    return sessions.filter((s) => (s.title || 'Tech News Ideation').toLowerCase().includes(q));
+  }, [sessions, chatFilter]);
+
+  const groupedSessions = useMemo(() => {
+    const groups: Record<'Today' | 'Yesterday' | 'Earlier this week' | 'Earlier', ChatSessionSummary[]> = {
+      Today: [],
+      Yesterday: [],
+      'Earlier this week': [],
+      Earlier: [],
+    };
+
+    filteredSessions.forEach((s) => {
+      const g = getRecencyGroup(s.updatedAt || s.createdAt);
+      groups[g].push(s);
+    });
+
+    return groups;
+  }, [filteredSessions]);
 
   return (
-    <div className="flex flex-col min-[1080px]:flex-row gap-6 w-full flex-1 min-h-0 h-full">
+    <div className="w-full flex flex-col min-[1080px]:grid min-[1080px]:grid-cols-[minmax(0,1fr)_316px] gap-6 min-[1080px]:h-[calc(100vh-170px)] min-[1080px]:min-h-[560px] pr-2 pb-2">
       {/* Thread on Left (Flex 1) */}
-      <div className="flex-1 flex flex-col min-w-0 max-[1079px]:order-2 max-[1079px]:min-h-[450px] h-full min-h-0">
+      <div className="flex-1 flex flex-col min-w-0 max-[1079px]:order-2 max-[1079px]:h-[76vh] max-[1079px]:min-h-[450px] h-full min-h-0">
         {/* Scrolling Message Area */}
         <div
           ref={messagesContainerRef}
@@ -520,22 +797,50 @@ export function ChatInterface({
               </p>
 
               {/* 2x2 Suggestion Cards Grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 mt-6">
-                {SUGGESTION_CARDS.map((card, idx) => (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={() => handleSendMessage(card.prompt)}
-                    className="border-2 border-border bg-card p-[14px] text-left transition-transform hover:-translate-x-[2px] hover:-translate-y-[2px] hover:shadow-[5px_5px_0_0_var(--border)] group"
-                  >
-                    <h3 className="font-sans font-bold text-[15px] text-foreground leading-snug">
-                      {card.title}
-                    </h3>
-                    <p className="text-muted-foreground text-[13px] mt-1 leading-normal">
-                      {card.description}
-                    </p>
-                  </button>
-                ))}
+              {isLoadingSuggestions ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 mt-6">
+                  {[0, 1, 2, 3].map((idx) => (
+                    <div
+                      key={idx}
+                      className="border-2 border-border bg-[var(--mut)] p-[14px] rounded-none min-h-[96px] flex flex-col justify-between select-none"
+                    >
+                      <div className="h-4 bg-[var(--dim)]/25 w-3/4 rounded-none" />
+                      <div className="h-3 bg-[var(--dim)]/15 w-full rounded-none mt-2" />
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 mt-6">
+                  {suggestions.map((card) => (
+                    <button
+                      key={card.id || card.title}
+                      type="button"
+                      onClick={() => handleSendMessage(card.prompt)}
+                      className="border-2 border-border bg-card p-[14px] text-left transition-transform hover:-translate-x-[2px] hover:-translate-y-[2px] hover:shadow-[5px_5px_0_0_var(--border)] group rounded-none"
+                    >
+                      <h3 className="font-sans font-bold text-[15px] text-foreground leading-snug">
+                        {card.title}
+                      </h3>
+                      <p className="text-muted-foreground text-[13px] mt-1 leading-normal">
+                        {card.description}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Shuffle Button under the grid */}
+              <div className="mt-3.5 flex justify-start">
+                <button
+                  type="button"
+                  onClick={handleShuffleSuggestions}
+                  disabled={isLoadingSuggestions}
+                  className="inline-flex items-center gap-1.5 font-mono text-xs text-muted-foreground hover:text-foreground border-2 border-border bg-card px-2.5 py-1.5 transition-colors disabled:opacity-50 disabled:cursor-not-allowed rounded-none"
+                  aria-label="Shuffle suggestions"
+                >
+                  <Shuffle className="h-3.5 w-3.5 shrink-0" />
+                  <span>Shuffle</span>
+                </button>
               </div>
             </div>
           ) : (
@@ -554,12 +859,23 @@ export function ChatInterface({
                     {/* Message Bubble */}
                     <div
                       className={cn(
-                        'p-4 text-sm leading-relaxed border-2 border-border',
+                        'p-4 text-sm leading-relaxed border-2 border-border rounded-none',
                         isUser
                           ? 'bg-[#0B0B0C] text-[#F4F1EA] max-w-[78%]'
                           : 'bg-card text-foreground w-full'
                       )}
                     >
+                      {/* Assistant Thinking Block */}
+                      {!isUser && (message.steps?.length || message.thinking || message.thinkingMs) ? (
+                        <ThinkingBlock
+                          isStreaming={false}
+                          isDone={true}
+                          steps={message.steps || []}
+                          thinking={message.thinking || ''}
+                          thinkingMs={message.thinkingMs || 0}
+                          error={message.errorMessage}
+                        />
+                      ) : null}
                       {/* Search Sources Display */}
                       {message.searchSources && message.searchSources.length > 0 && (
                         <div className="mb-3.5 p-3 border-2 border-border bg-muted/30 space-y-2">
@@ -612,28 +928,63 @@ export function ChatInterface({
                             {message.ideas.map((idea) => {
                               const usage = getIdeaUsage(idea.title);
                               const isUsed = Boolean(usage && (usage.isPublished || usage.hasDraft || usage.isScheduled));
-                              const isSelected = selectedIdeaIds.includes(idea.id);
+                              const isSelected = selectedIdeaIds.has(idea.id);
 
                               return (
-                                <div
+                                <label
                                   key={idea.id}
-                                  onClick={() => !isUsed && toggleIdeaSelection(idea.id)}
+                                  htmlFor={`idea-checkbox-${idea.id}`}
+                                  role="checkbox"
+                                  aria-checked={isSelected}
+                                  aria-disabled={isUsed}
+                                  tabIndex={isUsed ? -1 : 0}
+                                  onKeyDown={(e) => {
+                                    if (isUsed) return;
+                                    if (e.key === ' ' || e.key === 'Enter') {
+                                      e.preventDefault();
+                                      toggleIdeaSelection(idea.id);
+                                    }
+                                  }}
+                                  onClick={(e) => {
+                                    if (isUsed) {
+                                      e.preventDefault();
+                                      return;
+                                    }
+                                    // 6. Do not toggle when the user selects text inside the card
+                                    const selection = window.getSelection();
+                                    if (selection && selection.toString().trim().length > 0) {
+                                      e.preventDefault();
+                                      return;
+                                    }
+                                    // and do not toggle when a link or button inside the card is clicked
+                                    const target = e.target as HTMLElement | null;
+                                    if (target?.closest('button, a, [role="button"]')) {
+                                      e.preventDefault();
+                                      return;
+                                    }
+                                  }}
                                   className={cn(
-                                    'p-3.5 border-2 transition-all cursor-pointer select-none',
+                                    'group block p-3.5 border-2 transition-all select-none',
+                                    isUsed ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
                                     isSelected
                                       ? 'border-[#1F3DFF] shadow-[4px_4px_0_0_#1F3DFF] bg-card'
-                                      : 'border-border bg-card hover:border-[#1F3DFF]/60'
+                                      : 'border-border bg-card hover:border-[#1F3DFF]/60',
+                                    'focus:outline-none focus-visible:outline-2 focus-visible:outline-[#1F3DFF] focus-visible:outline-offset-2 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-[#1F3DFF] has-[:focus-visible]:outline-offset-2'
                                   )}
                                 >
                                   <div className="flex items-start gap-3">
-                                    <input
-                                      type="checkbox"
-                                      checked={isSelected}
-                                      disabled={isUsed}
-                                      onChange={() => toggleIdeaSelection(idea.id)}
-                                      className="h-5 w-5 rounded-none border-2 border-border accent-[#1F3DFF] cursor-pointer mt-0.5 shrink-0"
-                                      aria-label={`Select ${idea.title}`}
-                                    />
+                                    <div className="p-3 -m-3 flex items-center justify-center shrink-0 self-start mt-0.5">
+                                      <input
+                                        id={`idea-checkbox-${idea.id}`}
+                                        type="checkbox"
+                                        checked={isSelected}
+                                        disabled={isUsed}
+                                        tabIndex={-1}
+                                        aria-hidden="true"
+                                        onChange={() => toggleIdeaSelection(idea.id)}
+                                        className="h-5 w-5 rounded-none border-2 border-border accent-[#1F3DFF] cursor-pointer shrink-0 focus:outline-none"
+                                      />
+                                    </div>
                                     <div className="flex-1 min-w-0">
                                       <h4 className="font-sans font-bold text-[15px] text-foreground leading-snug">
                                         {idea.title}
@@ -653,10 +1004,23 @@ export function ChatInterface({
                                       </div>
                                     </div>
                                   </div>
-                                </div>
+                                </label>
                               );
                             })}
                           </div>
+
+                          {/* Draft Progress ThinkingBlock */}
+                          {(draftProgress.isDrafting || draftProgress.isDone || draftProgress.steps.length > 0) && (
+                            <div className="pt-2">
+                              <ThinkingBlock
+                                isStreaming={draftProgress.isDrafting}
+                                isDone={draftProgress.isDone}
+                                steps={draftProgress.steps}
+                                thinking=""
+                                startTime={draftProgress.startTime}
+                              />
+                            </div>
+                          )}
 
                           {/* Draft N Selected Button */}
                           <div className="pt-2 flex justify-end">
@@ -665,7 +1029,7 @@ export function ChatInterface({
                               onClick={handleGenerateDrafts}
                               disabled={selectedCount === 0 || isDraftingBatch}
                               className={cn(
-                                'font-sans font-bold text-xs px-4 py-2 border-2 border-border transition-all flex items-center gap-2',
+                                'font-sans font-bold text-xs px-4 py-2 border-2 border-border transition-all flex items-center gap-2 rounded-none',
                                 selectedCount > 0
                                   ? 'bg-primary text-primary-foreground shadow-[3px_3px_0_0_var(--border)] hover:translate-x-[1px] hover:translate-y-[1px]'
                                   : 'bg-primary text-primary-foreground opacity-45 cursor-not-allowed shadow-none'
@@ -691,7 +1055,18 @@ export function ChatInterface({
               {/* Streaming Content */}
               {isGenerating && (
                 <div className="flex flex-col items-start w-full">
-                  <div className="p-4 border-2 border-border bg-card text-foreground w-full">
+                  <div className="p-4 border-2 border-border bg-card text-foreground w-full rounded-none">
+                    {/* ThinkingBlock replaces bare loading spinner */}
+                    <ThinkingBlock
+                      isStreaming={streamHook.state.isStreaming}
+                      isDone={streamHook.state.isDone}
+                      steps={streamHook.state.steps}
+                      thinking={streamHook.state.thinking}
+                      thinkingMs={streamHook.state.thinkingMs}
+                      startTime={streamHook.state.startTime}
+                      error={streamHook.state.error}
+                    />
+
                     {activeSearchSources.length > 0 && (
                       <div className="mb-3.5 p-3 border-2 border-border bg-muted/30 space-y-2">
                         <div className="flex items-center justify-between text-xs font-mono font-bold">
@@ -725,20 +1100,10 @@ export function ChatInterface({
                         </div>
                       </div>
                     )}
-                    {streamingContent ? (
+
+                    {streamingContent && (
                       <div className="whitespace-pre-wrap font-sans text-sm">
                         {cleanAssistantContent(streamingContent)}
-                      </div>
-                    ) : (
-                      <div className="flex items-center gap-2 text-xs font-mono text-muted-foreground py-1">
-                        <Loader2 className="h-4 w-4 animate-spin text-foreground shrink-0" />
-                        <span>
-                          {activeSearchSources.length > 0
-                            ? 'Synthesizing verified news & generating ideas...'
-                            : activeSearchQuery
-                            ? `Searching Tavily for "${activeSearchQuery}"...`
-                            : 'Searching live tech news via Tavily...'}
-                        </span>
                       </div>
                     )}
                   </div>
@@ -751,182 +1116,272 @@ export function ChatInterface({
         </div>
 
         {/* Pinned Composer */}
-        <div className="shrink-0 pt-2">
-          <div className="border-2 border-border bg-card shadow-[5px_5px_0_0_var(--border)]">
+        <div className="shrink-0 pt-4 pr-[6px] pb-[6px]">
+          <div className="border-2 border-[var(--bd)] bg-card shadow-[5px_5px_0_0_var(--bd)] focus-within:shadow-[5px_5px_0_0_var(--acc)] transition-[box-shadow] [transition-duration:80ms] rounded-none">
             <textarea
               ref={textareaRef}
               value={inputMessage}
               onChange={(e) => setInputMessage(e.target.value)}
               onKeyDown={handleKeyDown}
-              disabled={isGenerating}
               placeholder="Ask for ideas, paste a news link, or start from a suggestion..."
-              className="w-full min-h-[64px] max-h-[160px] p-3 text-sm font-sans bg-transparent text-foreground placeholder:text-muted-foreground resize-none border-none outline-none focus:outline-none focus:ring-0 leading-relaxed overflow-y-auto"
+              className="composer-textarea w-full min-h-[64px] max-h-[200px] p-[14px] text-sm font-sans bg-transparent text-foreground placeholder:text-muted-foreground resize-none border-none outline-none leading-relaxed overflow-y-auto block rounded-none"
               rows={2}
             />
 
-            <div className="border-t-2 border-border px-3 py-2 flex items-center justify-between gap-3 bg-card">
+            <div className="border-t-2 border-[var(--bd)] px-[14px] py-2.5 flex items-center justify-between gap-3 bg-card">
               <span className="font-mono text-xs text-muted-foreground truncate">
                 {setupSummary}
               </span>
 
-              <button
-                type="button"
-                onClick={() => handleSendMessage()}
-                disabled={isGenerating || !inputMessage.trim()}
-                className={cn(
-                  'bg-primary text-primary-foreground border-2 border-border font-sans font-bold text-xs px-4 py-1.5 inline-flex items-center gap-1.5 transition-transform shrink-0',
-                  inputMessage.trim() && !isGenerating
-                    ? 'shadow-[3px_3px_0_0_var(--border)] hover:translate-x-[1px] hover:translate-y-[1px] active:translate-x-[2px] active:translate-y-[2px]'
-                    : 'opacity-40 cursor-not-allowed shadow-none'
-                )}
-                aria-label="Send message"
-              >
-                {isGenerating ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <>
-                    <Send className="h-3.5 w-3.5" />
-                    <span>Send</span>
-                  </>
-                )}
-              </button>
+              {isGenerating ? (
+                <button
+                  type="button"
+                  onClick={handleStopStreaming}
+                  className="font-sans font-bold text-xs px-4 py-2 inline-flex items-center gap-1.5 shrink-0 transition-transform bg-card text-foreground border-2 border-[var(--bd)] shadow-[3px_3px_0_0_var(--bd)] hover:translate-x-[1px] hover:translate-y-[1px] active:translate-x-[2px] active:translate-y-[2px] cursor-pointer rounded-none"
+                  aria-label="Stop generation"
+                >
+                  <Square className="h-3.5 w-3.5 fill-current" />
+                  <span>Stop</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => handleSendMessage()}
+                  disabled={!inputMessage.trim()}
+                  className={cn(
+                    'font-sans font-bold text-xs px-4 py-2 inline-flex items-center gap-1.5 shrink-0 transition-transform focus-visible:outline-2 focus-visible:outline-[var(--acc)] focus-visible:outline-offset-2 rounded-none',
+                    inputMessage.trim()
+                      ? 'bg-primary text-[#0B0B0C] border-2 border-[var(--bd)] shadow-[3px_3px_0_0_var(--bd)] hover:translate-x-[1px] hover:translate-y-[1px] active:translate-x-[2px] active:translate-y-[2px] cursor-pointer'
+                      : 'bg-[var(--mut)] text-[var(--dim)] border-2 border-[var(--dim)] shadow-none cursor-not-allowed'
+                  )}
+                  aria-label="Send message"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  <span>Send</span>
+                </button>
+              )}
             </div>
           </div>
         </div>
       </div>
 
-      {/* Right Rail (300px wide, stacked, gap 18px) */}
-      <div className="w-full min-[1080px]:w-[300px] shrink-0 flex flex-col gap-[18px] overflow-y-auto max-[1079px]:order-1 h-full min-h-0">
-        {/* Panel 1: Channels */}
-        <div className="border-2 border-border bg-card p-4 flex flex-col gap-3">
-          <div className="flex items-center justify-between pb-2 border-b-2 border-border">
-            <h3 className="font-sans font-bold text-base text-foreground">Channels</h3>
-            <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-              {selectedPlatforms.length} on
-            </span>
-          </div>
+      {/* Right Rail (316px wide on desktop >= 1080px, stretched to grid height) */}
+      <section
+        aria-label="Chat settings and history"
+        className="w-full min-[1080px]:w-[316px] flex flex-col min-h-0 max-[1079px]:order-1 max-[1079px]:h-auto h-full"
+      >
+        {/* One Unified Panel */}
+        <div className="border-2 border-[var(--bd)] bg-card shadow-[5px_5px_0_0_var(--bd)] rounded-none mr-[6px] mb-[6px] flex flex-col flex-1 min-h-0">
+          {/* Section 1: Channels (padding 16px 16px 14px) */}
+          <div className="p-[16px_16px_14px] flex flex-col border-b-2 border-[var(--bd)] shrink-0">
+            <div className="flex items-center justify-between pb-2">
+              <span className="font-mono text-[11px] uppercase tracking-[0.08em] text-muted-foreground font-medium select-none">
+                Channels
+              </span>
+              <span className="font-mono text-[11px] uppercase tracking-[0.08em] text-muted-foreground font-bold select-none">
+                {selectedPlatforms.length} on
+              </span>
+            </div>
 
-          <div className="flex flex-col gap-3">
-            {(
-              [
-                {
-                  id: 'INSTAGRAM' as Platform,
-                  name: 'Instagram',
-                  icon: <InstagramIcon className="h-4 w-4" />,
-                },
-                {
-                  id: 'LINKEDIN' as Platform,
-                  name: 'LinkedIn',
-                  icon: <LinkedinIcon className="h-4 w-4" />,
-                },
-                {
-                  id: 'PINTEREST' as Platform,
-                  name: 'Pinterest',
-                  icon: <span className="font-mono font-bold text-xs">P</span>,
-                },
-              ] as const
-            ).map((item) => {
-              const isConnected = effectiveConnected.includes(item.id);
-              const isOn = selectedPlatforms.includes(item.id);
+            <div className="flex flex-col">
+              {(
+                [
+                  {
+                    id: 'INSTAGRAM' as Platform,
+                    name: 'Instagram',
+                    icon: <InstagramIcon className="h-3.5 w-3.5" />,
+                  },
+                  {
+                    id: 'LINKEDIN' as Platform,
+                    name: 'LinkedIn',
+                    icon: <LinkedinIcon className="h-3.5 w-3.5" />,
+                  },
+                  {
+                    id: 'PINTEREST' as Platform,
+                    name: 'Pinterest',
+                    icon: <span className="font-mono font-bold text-xs">P</span>,
+                  },
+                ] as const
+              ).map((item) => {
+                const isConnected = effectiveConnected.includes(item.id);
+                const isOn = selectedPlatforms.includes(item.id);
 
-              return (
-                <div key={item.id} className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-[30px] h-[30px] border-2 border-border bg-background flex items-center justify-center shrink-0">
-                      {item.icon}
-                    </div>
-                    <div className="flex flex-col min-w-0">
-                      <span className="font-sans font-bold text-sm text-foreground truncate">
-                        {item.name}
-                      </span>
-                      {isConnected ? (
-                        <span className="font-mono text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
-                          Connected
-                        </span>
-                      ) : (
-                        <span className="font-mono text-[11px] text-muted-foreground">
-                          Not connected
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  {isConnected ? (
-                    <Toggle
-                      checked={isOn}
-                      onCheckedChange={() => togglePlatform(item.id)}
-                      aria-label={`Toggle ${item.name}`}
-                    />
-                  ) : (
-                    <Link
-                      href="/settings"
-                      className="border-2 border-border bg-card px-2.5 py-1 text-xs font-sans font-bold hover:bg-muted shrink-0 text-foreground"
-                    >
-                      Connect
-                    </Link>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Panel 2: Live Tech News Search */}
-        <div className="border-2 border-border bg-card p-4 flex items-center justify-between gap-3">
-          <div className="space-y-0.5">
-            <h3 className="font-sans font-bold text-sm text-foreground">Live tech news search</h3>
-            <p className="text-xs text-muted-foreground leading-snug">
-              Checks facts with Tavily before drafting.
-            </p>
-          </div>
-          <Toggle
-            checked={searchNews}
-            onCheckedChange={setSearchNews}
-            aria-label="Toggle Live tech news search"
-          />
-        </div>
-
-        {/* Panel 3: Recent Chats with "+ New Chat" Button */}
-        <div className="border-2 border-border bg-card p-4 flex flex-col">
-          <div className="flex items-center justify-between pb-3 border-b-2 border-border">
-            <h3 className="font-sans font-bold text-base text-foreground">Recent chats</h3>
-            <button
-              type="button"
-              onClick={onCreateNewChat}
-              className="bg-primary text-primary-foreground border-2 border-border shadow-[3px_3px_0_0_var(--border)] font-sans font-bold text-[13px] px-[11px] py-[5px] inline-flex items-center gap-1.5 transition-transform hover:translate-x-[1px] hover:translate-y-[1px] hover:shadow-[2px_2px_0_0_var(--border)] active:translate-x-[2px] active:translate-y-[2px] active:shadow-[1px_1px_0_0_var(--border)]"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>New chat</span>
-            </button>
-          </div>
-
-          <div className="flex flex-col divide-y-2 divide-border pt-1 max-h-[260px] overflow-y-auto">
-            {sessions.length === 0 ? (
-              <p className="text-xs font-mono text-muted-foreground py-3">No recent chats yet</p>
-            ) : (
-              sessions.map((s) => {
-                const isActive = s.id === sessionId;
                 return (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => onSelectSession && onSelectSession(s.id)}
-                    className={cn(
-                      'py-2.5 text-left w-full flex items-center justify-between gap-2 transition-none hover:text-primary',
-                      isActive ? 'font-bold text-foreground' : 'text-foreground/80'
+                  <div key={item.id} className="flex items-center justify-between gap-2 py-[5px]">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-[28px] h-[28px] border-2 border-[var(--bd)] bg-background flex items-center justify-center shrink-0">
+                        {item.icon}
+                      </div>
+                      <div className="flex flex-col min-w-0">
+                        <span className="font-sans font-bold text-[14.5px] leading-tight text-foreground truncate">
+                          {item.name}
+                        </span>
+                        {isConnected ? (
+                          <span className="font-mono text-[11px] leading-tight text-[var(--ok)] font-medium">
+                            Connected
+                          </span>
+                        ) : (
+                          <span className="font-mono text-[11px] leading-tight text-muted-foreground">
+                            Not connected
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {isConnected ? (
+                      <Toggle
+                        checked={isOn}
+                        onCheckedChange={() => togglePlatform(item.id)}
+                        aria-label={`Toggle ${item.name}`}
+                      />
+                    ) : (
+                      <Link
+                        href="/settings"
+                        className="border-2 border-[var(--bd)] bg-card px-2.5 py-1 text-xs font-sans font-bold hover:bg-muted shrink-0 text-foreground transition-colors"
+                      >
+                        Connect
+                      </Link>
                     )}
-                  >
-                    <span className="truncate text-xs font-sans">
-                      {s.title || 'Tech News Ideation'}
-                    </span>
-                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                  </button>
+                  </div>
                 );
-              })
-            )}
+              })}
+            </div>
+          </div>
+
+          {/* Section 2: Live tech news search (padding 16px) */}
+          <div className="p-4 flex items-center justify-between gap-3 border-b-2 border-[var(--bd)] shrink-0">
+            <div className="space-y-0.5">
+              <h3 className="font-sans font-bold text-[14.5px] leading-tight text-foreground">
+                Live tech news search
+              </h3>
+              <p className="text-[13px] text-muted-foreground leading-[1.3] mt-0.5">
+                Checks facts with Tavily before drafting.
+              </p>
+            </div>
+            <Toggle
+              checked={searchNews}
+              onCheckedChange={setSearchNews}
+              aria-label="Toggle Live tech news search"
+            />
+          </div>
+
+          {/* Section 3: Recent chats (flex:1; min-height:0; padding-top 16px; no side padding) */}
+          <div className="flex-1 min-h-0 flex flex-col pt-4">
+            {/* Top block (padding 0 16px) */}
+            <div className="px-4 flex flex-col gap-2.5 pb-3 shrink-0">
+              <div className="flex items-center justify-between">
+                <h3 className="font-sans font-extrabold text-[16px] leading-tight text-foreground">
+                  Recent chats
+                </h3>
+                <button
+                  type="button"
+                  onClick={onCreateNewChat}
+                  className="bg-primary text-[#0B0B0C] border-2 border-[var(--bd)] shadow-[3px_3px_0_0_var(--bd)] font-sans font-bold text-[13px] px-2.5 py-1 inline-flex items-center gap-1.5 transition-transform hover:translate-x-[1px] hover:translate-y-[1px] active:translate-x-[2px] active:translate-y-[2px] cursor-pointer"
+                >
+                  <Plus className="h-[14px] w-[14px]" />
+                  <span>New chat</span>
+                </button>
+              </div>
+
+              {/* Filter input */}
+              <div className="border-2 border-[var(--bd)] bg-background flex items-center gap-2 px-2.5 py-1.5 focus-within:shadow-[3px_3px_0_0_var(--acc)] transition-[box-shadow] duration-75">
+                <Search className="h-[14px] w-[14px] text-muted-foreground shrink-0" />
+                <input
+                  type="text"
+                  value={chatFilter}
+                  onChange={(e) => setChatFilter(e.target.value)}
+                  placeholder="Filter chats"
+                  aria-label="Filter chats"
+                  className="composer-textarea w-full bg-transparent border-none outline-none text-[13.5px] font-sans text-foreground placeholder:text-muted-foreground p-0 focus:outline-none focus:ring-0 leading-normal"
+                />
+              </div>
+
+              {/* Live announcement of filtered count */}
+              <div className="sr-only" aria-live="polite">
+                {filteredSessions.length} chats found
+              </div>
+            </div>
+
+            {/* List: flex:1; min-height:0; overflow-y:auto (THE ONLY SCROLLBAR) */}
+            <div className="recent-chats-scroll flex-1 min-h-0 overflow-y-auto max-[1079px]:flex-none max-[1079px]:max-h-[240px]">
+              {sessions.length === 0 ? (
+                <div className="px-4 py-3 text-xs font-mono text-muted-foreground">
+                  No chats yet. Start one above.
+                </div>
+              ) : filteredSessions.length === 0 ? (
+                <div className="px-4 py-3 text-xs font-mono text-muted-foreground">
+                  No chats match &quot;{chatFilter.trim()}&quot;.
+                </div>
+              ) : (
+                (['Today', 'Yesterday', 'Earlier this week', 'Earlier'] as const).map((groupKey) => {
+                  const groupItems = groupedSessions[groupKey];
+                  if (groupItems.length === 0) return null;
+
+                  return (
+                    <div key={groupKey} className="flex flex-col">
+                      <div className="sticky top-0 z-10 font-mono text-[10.5px] uppercase tracking-wider text-muted-foreground px-4 pt-3 pb-1 bg-card select-none">
+                        {groupKey}
+                      </div>
+                      {groupItems.map((s) => {
+                        const isActive = s.id === sessionId;
+                        const fullTitle = s.title || 'Tech News Ideation';
+                        const timeStr = formatRelativeTime(s.updatedAt || s.createdAt);
+                        const ideaCount =
+                          Array.isArray(s.ideas) && s.ideas.length > 0 ? s.ideas.length : undefined;
+                        const metaText =
+                          ideaCount !== undefined
+                            ? `${timeStr} · ${ideaCount} ${ideaCount === 1 ? 'idea' : 'ideas'}`
+                            : timeStr;
+
+                        return (
+                          <button
+                            key={s.id}
+                            type="button"
+                            onClick={() => onSelectSession && onSelectSession(s.id)}
+                            title={fullTitle}
+                            className={cn(
+                              'w-full text-left py-2 pr-4 pl-3 border-l-4 transition-colors block cursor-pointer',
+                              'focus-visible:outline-2 focus-visible:outline-[var(--acc)] focus-visible:-outline-offset-2',
+                              isActive
+                                ? 'border-[var(--pri)] bg-[var(--mut)]'
+                                : 'border-transparent hover:bg-[var(--mut)]'
+                            )}
+                          >
+                            <span
+                              className={cn(
+                                'text-[14px] leading-tight truncate block text-foreground',
+                                isActive ? 'font-bold' : 'font-medium'
+                              )}
+                            >
+                              {fullTitle}
+                            </span>
+                            <span className="font-mono text-[11px] text-muted-foreground mt-1 truncate block">
+                              {metaText}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Footer */}
+            <div className="border-t-2 border-[var(--bd)] px-4 py-2.5 flex items-center justify-between gap-2 bg-card mt-auto shrink-0">
+              <span className="font-mono text-[11px] text-muted-foreground truncate">
+                {filteredSessions.length} of {sessions.length} chats
+              </span>
+              <Link
+                href="/history"
+                className="text-[13px] font-bold underline decoration-2 underline-offset-2 text-foreground hover:text-primary transition-colors shrink-0"
+              >
+                View all in History
+              </Link>
+            </div>
           </div>
         </div>
-      </div>
+      </section>
     </div>
   );
 }

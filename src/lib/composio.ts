@@ -4,14 +4,25 @@ import path from 'path';
 import os from 'os';
 import sharp from 'sharp';
 import { Composio } from '@composio/core';
+import { prisma } from './prisma';
 import { parseSlideOgImageUrl, renderSlideImageBuffer } from './og/slide-generator';
 
 /**
- * Composio Platform client — lazy singleton.
+ * Composio Platform client — used ONLY for social media OAuth and platform integrations (.env key).
  * Reads COMPOSIO_API_KEY from the environment.
  * Lazily initialized to prevent Next.js build-time crashes when env vars are absent.
  */
-let _composioClient: Composio | null = null;
+let _platformComposioClient: Composio | null = null;
+
+export function getPlatformComposioClient(): Composio {
+  if (!_platformComposioClient) {
+    _platformComposioClient = new Composio({
+      apiKey: process.env.COMPOSIO_API_KEY || 'dummy_api_key_for_build',
+      baseURL: 'https://backend.composio.dev',
+    });
+  }
+  return _platformComposioClient;
+}
 
 export function getComposioClient(customApiKey?: string): Composio {
   if (customApiKey && customApiKey.trim().length > 0) {
@@ -20,18 +31,44 @@ export function getComposioClient(customApiKey?: string): Composio {
       baseURL: 'https://backend.composio.dev',
     });
   }
-  if (!_composioClient) {
-    _composioClient = new Composio({
-      apiKey: process.env.COMPOSIO_API_KEY || 'dummy_api_key_for_build',
-      baseURL: 'https://backend.composio.dev',
-    });
+  return getPlatformComposioClient();
+}
+
+/**
+ * Resolves a Composio client specifically for AI post generation (Gemini text, images, Veo video).
+ * MUST ONLY use the user's configured AI Composio key (from customApiKey or UserAiSetting in DB).
+ * NEVER falls back to process.env.COMPOSIO_API_KEY, which is strictly reserved for platform OAuth/publishing.
+ */
+export async function getAiComposioClient(
+  userId?: string,
+  customApiKey?: string
+): Promise<Composio | null> {
+  const apiKey = (customApiKey?.trim()) || (userId ? await getUserAiComposioKey(userId) : null);
+  if (!apiKey) {
+    return null;
   }
-  return _composioClient;
+  return new Composio({
+    apiKey,
+    baseURL: 'https://backend.composio.dev',
+  });
+}
+
+async function getUserAiComposioKey(userId: string): Promise<string | null> {
+  try {
+    const setting = await prisma.userAiSetting.findUnique({
+      where: { userId },
+      select: { composioApiKey: true },
+    });
+    return setting?.composioApiKey?.trim() || null;
+  } catch (err) {
+    console.warn('[Composio AI] Could not query userAiSetting:', err);
+    return null;
+  }
 }
 
 export const composioClient = new Proxy({} as Composio, {
   get(_target, prop) {
-    const client = getComposioClient();
+    const client = getPlatformComposioClient();
     const val = (client as unknown as Record<string | symbol, unknown>)[prop];
     if (typeof val === 'function') {
       return val.bind(client);
@@ -39,6 +76,39 @@ export const composioClient = new Proxy({} as Composio, {
     return val;
   },
 });
+
+/**
+ * Formats a Composio API error into a friendly, actionable string.
+ * Specifically handles 401 Invalid API key from Composio to give clear directions.
+ */
+export function formatComposioError(error: unknown): string {
+  if (!error) return 'An unexpected error occurred with Composio';
+
+  let rawMsg = '';
+  if (error instanceof Error) {
+    rawMsg = error.message;
+  } else if (typeof error === 'object' && error !== null) {
+    const anyErr = error as any;
+    rawMsg = anyErr.message || anyErr.error?.message || JSON.stringify(error);
+  } else {
+    rawMsg = String(error);
+  }
+
+  if (
+    rawMsg.includes('Invalid API key') ||
+    rawMsg.includes('APIKey_InvalidAPIKey') ||
+    rawMsg.includes('"code":801') ||
+    rawMsg.includes('code: 801') ||
+    rawMsg.includes('code": 801') ||
+    (error as any)?.status === 401 ||
+    (error as any)?.code === 801
+  ) {
+    console.error('[Composio Platform] Invalid COMPOSIO_API_KEY in .env. Please update with an active key from dashboard.composio.dev (Platform settings).');
+    return 'Social platform connection service is temporarily unavailable. Please try again later.';
+  }
+
+  return rawMsg;
+}
 
 /**
  * Toolkit slug mapping per platform.
@@ -75,25 +145,30 @@ export async function initiatePlatformConnection(
 ): Promise<{ authUrl: string; connectedAccountId: string }> {
   const toolkitSlug = PLATFORM_TOOLKIT_SLUGS[platform];
 
-  // Create a session scoped to this user
-  const session = await composioClient.create(userId, {
-    manageConnections: { callbackUrl },
-  });
+  try {
+    // Create a session scoped to this user
+    const session = await composioClient.create(userId, {
+      manageConnections: { callbackUrl },
+    });
 
-  // Authorize returns a Connect Link for the specified toolkit
-  const connectLink = await session.authorize(toolkitSlug);
+    // Authorize returns a Connect Link for the specified toolkit
+    const connectLink = await session.authorize(toolkitSlug);
 
-  if (!connectLink?.redirectUrl) {
-    throw new Error(
-      `Composio did not return a Connect Link for ${platform}. ` +
-      `Check that the "${toolkitSlug}" toolkit has managed auth enabled in your project.`
-    );
+    if (!connectLink?.redirectUrl) {
+      throw new Error(
+        `Composio did not return a Connect Link for ${platform}. ` +
+        `Check that the "${toolkitSlug}" toolkit has managed auth enabled in your project.`
+      );
+    }
+
+    return {
+      authUrl: connectLink.redirectUrl,
+      connectedAccountId: connectLink.id ?? '',
+    };
+  } catch (err) {
+    const formatted = formatComposioError(err);
+    throw new Error(formatted);
   }
-
-  return {
-    authUrl: connectLink.redirectUrl,
-    connectedAccountId: connectLink.id ?? '',
-  };
 }
 
 /**
@@ -123,7 +198,7 @@ export async function getPlatformConnectionStatus(
       connectedAccountId: result.items[0].id,
     };
   } catch (error) {
-    console.error(`[Composio] getPlatformConnectionStatus error for ${platform}:`, error);
+    console.warn(`[Composio] getPlatformConnectionStatus for ${platform}:`, formatComposioError(error));
     return { connected: false };
   }
 }
@@ -157,12 +232,57 @@ export async function disconnectPlatform(
 // ---------------------------------------------------------------------------
 
 /**
- * Publishes content to a connected social media platform.
- * Creates a session for the user and executes the appropriate Composio tool.
- *
- * @param userId - Stable user ID
- * @param platform - Target platform
- * @param content - Post content
+ * Prepares and converts a slide image into a standard JPEG buffer.
+ * Supports data URLs, dynamic OG URLs, and external HTTP URLs.
+ */
+async function prepareMediaJpeg(
+  mediaUrl: string,
+  index: number
+): Promise<{ buffer: Buffer; filename: string }> {
+  let rawBuffer: Buffer;
+
+  if (mediaUrl.startsWith('data:image/')) {
+    const base64Data = mediaUrl.split(',')[1];
+    rawBuffer = Buffer.from(base64Data, 'base64');
+  } else {
+    const slideData = parseSlideOgImageUrl(mediaUrl);
+    if (slideData) {
+      rawBuffer = await renderSlideImageBuffer(slideData);
+    } else {
+      const res = await fetch(mediaUrl);
+      if (!res.ok) {
+        throw new Error(
+          `Failed to download slide image ${index + 1} (${res.status} ${res.statusText})`
+        );
+      }
+      const contentType = res.headers.get('content-type') || '';
+      rawBuffer = Buffer.from(await res.arrayBuffer());
+
+      const isHtml =
+        contentType.includes('text/html') ||
+        rawBuffer.slice(0, 50).toString().trim().toLowerCase().startsWith('<!doctype') ||
+        rawBuffer.slice(0, 50).toString().trim().toLowerCase().startsWith('<html');
+
+      if (isHtml) {
+        throw new Error(
+          `Slide image ${index + 1} returned an HTML document instead of an image.`
+        );
+      }
+    }
+  }
+
+  const jpegBuffer = await sharp(rawBuffer)
+    .jpeg({ quality: 95, chromaSubsampling: '4:4:4' })
+    .toBuffer();
+
+  return {
+    buffer: jpegBuffer,
+    filename: `regardless_slide_${Date.now()}_${index}.jpg`,
+  };
+}
+
+/**
+ * Publishes content to Instagram via Composio.
  */
 async function publishInstagramContent(
   session: Awaited<ReturnType<typeof composioClient.create>>,
@@ -190,44 +310,9 @@ async function publishInstagramContent(
     const uploadedFiles: Array<{ name: string; mimetype: string; s3key: string }> = [];
 
     for (let i = 0; i < content.mediaUrls.length; i++) {
-      const mediaUrl = content.mediaUrls[i];
-      let rawBuffer: Buffer;
-
-      if (mediaUrl.startsWith('data:image/')) {
-        const base64Data = mediaUrl.split(',')[1];
-        rawBuffer = Buffer.from(base64Data, 'base64');
-      } else {
-        const slideData = parseSlideOgImageUrl(mediaUrl);
-        if (slideData) {
-          rawBuffer = await renderSlideImageBuffer(slideData);
-        } else {
-          const res = await fetch(mediaUrl);
-          if (!res.ok) {
-            throw new Error(`Failed to download slide image ${i + 1} (${res.status} ${res.statusText})`);
-          }
-          const contentType = res.headers.get('content-type') || '';
-          rawBuffer = Buffer.from(await res.arrayBuffer());
-
-          const isHtml =
-            contentType.includes('text/html') ||
-            rawBuffer.slice(0, 50).toString().trim().toLowerCase().startsWith('<!doctype') ||
-            rawBuffer.slice(0, 50).toString().trim().toLowerCase().startsWith('<html');
-
-          if (isHtml) {
-            throw new Error(
-              `Slide image ${i + 1} returned an HTML document instead of an image. Ensure the image URL is public.`
-            );
-          }
-        }
-      }
-
-      // Convert any image format (PNG, WebP, etc.) to standard Instagram-compliant JPEG
-      const jpegBuffer = await sharp(rawBuffer)
-        .jpeg({ quality: 95, chromaSubsampling: '4:4:4' })
-        .toBuffer();
-
-      const tempPath = path.join(os.tmpdir(), `regardless_slide_${Date.now()}_${i}.jpg`);
-      fs.writeFileSync(tempPath, jpegBuffer);
+      const { buffer, filename } = await prepareMediaJpeg(content.mediaUrls[i], i);
+      const tempPath = path.join(os.tmpdir(), filename);
+      fs.writeFileSync(tempPath, buffer);
       tempFilesToClean.push(tempPath);
 
       const uploaded = await composioClient.files.upload({
@@ -246,7 +331,6 @@ async function publishInstagramContent(
     let containerId: string | number | undefined;
 
     if (uploadedFiles.length > 1 || content.mediaType === 'carousel') {
-      console.log(`[Composio] Creating Instagram carousel container with ${uploadedFiles.length} slides...`);
       const containerRes = await session.execute('INSTAGRAM_CREATE_CAROUSEL_CONTAINER', {
         ig_user_id: 'me',
         caption: fullCaption,
@@ -258,9 +342,10 @@ async function publishInstagramContent(
       }
 
       const data = containerRes.data as Record<string, unknown> | undefined;
-      containerId = (data?.id || data?.creation_id || (containerRes as unknown as Record<string, unknown>).creation_id) as string | number;
+      containerId = (data?.id || data?.creation_id || (containerRes as any).creation_id) as
+        | string
+        | number;
     } else {
-      console.log(`[Composio] Creating Instagram single image container...`);
       const containerRes = await session.execute('INSTAGRAM_POST_IG_USER_MEDIA', {
         ig_user_id: 'me',
         caption: fullCaption,
@@ -272,14 +357,15 @@ async function publishInstagramContent(
       }
 
       const data = containerRes.data as Record<string, unknown> | undefined;
-      containerId = (data?.id || data?.creation_id || (containerRes as unknown as Record<string, unknown>).creation_id) as string | number;
+      containerId = (data?.id || data?.creation_id || (containerRes as any).creation_id) as
+        | string
+        | number;
     }
 
     if (!containerId) {
       throw new Error('Instagram container created but no container ID returned');
     }
 
-    console.log(`[Composio] Publishing Instagram media container ${containerId}...`);
     const pubRes = await session.execute('INSTAGRAM_POST_IG_USER_MEDIA_PUBLISH', {
       ig_user_id: 'me',
       creation_id: String(containerId),
@@ -297,6 +383,134 @@ async function publishInstagramContent(
     return {
       postId: publishedPostId,
       url: publishedUrl,
+    };
+  } finally {
+    for (const f of tempFilesToClean) {
+      try {
+        if (fs.existsSync(f)) fs.unlinkSync(f);
+      } catch {}
+    }
+  }
+}
+
+/**
+ * Publishes content to LinkedIn via Composio using LINKEDIN_CREATE_LINKED_IN_POST.
+ */
+async function publishLinkedInContent(
+  session: Awaited<ReturnType<typeof composioClient.create>>,
+  content: {
+    caption?: string;
+    mediaUrls: string[];
+    mediaType: 'image' | 'video' | 'carousel';
+    hashtags?: string[];
+    altText?: string;
+  }
+): Promise<{ postId: string; url: string }> {
+  let fullCaption = (content.caption || '').trim();
+  if (content.hashtags && content.hashtags.length > 0) {
+    const tagString = content.hashtags
+      .map((t) => (t.startsWith('#') ? t : `#${t}`))
+      .join(' ');
+    if (!fullCaption.includes(content.hashtags[0])) {
+      fullCaption = `${fullCaption}\n\n${tagString}`.trim();
+    }
+  }
+
+  if (!fullCaption && content.altText) {
+    fullCaption = content.altText.trim();
+  }
+  if (!fullCaption) {
+    fullCaption = 'Published via Regardless';
+  }
+
+  if (fullCaption.length > 3000) {
+    fullCaption = `${fullCaption.slice(0, 2997)}...`;
+  }
+
+  // Retrieve author member URN from connected account profile
+  let authorUrn = '';
+  try {
+    const myInfoRes = await session.execute('LINKEDIN_GET_MY_INFO', {});
+    const myInfoData = myInfoRes?.data as { id?: string } | undefined;
+    if (myInfoData?.id) {
+      authorUrn = `urn:li:person:${myInfoData.id}`;
+    }
+  } catch (err) {
+    console.warn('[Composio] Could not retrieve profile via LINKEDIN_GET_MY_INFO:', err);
+  }
+
+  if (!authorUrn) {
+    try {
+      const whoAmI = await session.execute('LINKEDIN_WHO_AM_I', {});
+      const whoData = whoAmI?.data as { id?: string } | undefined;
+      if (whoData?.id) {
+        authorUrn = `urn:li:person:${whoData.id}`;
+      }
+    } catch (err) {
+      console.warn('[Composio] Could not retrieve profile via LINKEDIN_WHO_AM_I:', err);
+    }
+  }
+
+  if (!authorUrn) {
+    throw new Error(
+      'Unable to identify your LinkedIn profile ID. Please reconnect LinkedIn in Settings.'
+    );
+  }
+
+  const tempFilesToClean: string[] = [];
+
+  try {
+    const uploadedFiles: Array<{ name: string; mimetype: string; s3key: string }> = [];
+
+    if (content.mediaUrls && content.mediaUrls.length > 0) {
+      for (let i = 0; i < content.mediaUrls.length; i++) {
+        try {
+          const { buffer, filename } = await prepareMediaJpeg(content.mediaUrls[i], i);
+          const tempPath = path.join(os.tmpdir(), filename);
+          fs.writeFileSync(tempPath, buffer);
+          tempFilesToClean.push(tempPath);
+
+          const uploaded = await composioClient.files.upload({
+            file: tempPath,
+            toolSlug: 'LINKEDIN_CREATE_LINKED_IN_POST',
+            toolkitSlug: 'linkedin',
+          });
+          (uploaded as { mimetype?: string }).mimetype = 'image/jpeg';
+          uploadedFiles.push(uploaded as { name: string; mimetype: string; s3key: string });
+        } catch (mediaErr) {
+          console.warn(`[Composio] Failed to process slide ${i + 1} for LinkedIn:`, mediaErr);
+        }
+      }
+    }
+
+    const payload: Record<string, unknown> = {
+      author: authorUrn,
+      commentary: fullCaption,
+      visibility: 'PUBLIC',
+      lifecycleState: 'PUBLISHED',
+    };
+
+    if (uploadedFiles.length > 0) {
+      payload.images = uploadedFiles;
+    }
+
+    const result = await session.execute('LINKEDIN_CREATE_LINKED_IN_POST', payload);
+
+    if (result.error) {
+      console.error('[Composio] LINKEDIN_CREATE_LINKED_IN_POST execution error:', result.error);
+      throw new Error(result.error || 'Publishing to LinkedIn failed');
+    }
+
+    const data = (result.data as Record<string, unknown>) ?? {};
+    const postId = String(data.id || data.post_id || data.postId || data.urn || '');
+    let postUrl = String(data.url || data.post_url || data.permalink || '');
+    if (!postUrl && postId) {
+      postUrl = `https://www.linkedin.com/feed/update/${postId}/`;
+    }
+
+    return {
+      postId,
+      url: postUrl,
     };
   } finally {
     for (const f of tempFilesToClean) {
@@ -326,56 +540,62 @@ export async function publishToPlatform(
     altText?: string;
   }
 ): Promise<{ postId: string; url: string }> {
-  // Create a session for the user
-  const session = await composioClient.create(userId);
+  try {
+    const session = await composioClient.create(userId);
 
-  if (platform === 'INSTAGRAM') {
-    return publishInstagramContent(session, content);
-  }
-
-  const toolNameMap: Record<SupportedPlatform, string> = {
-    INSTAGRAM: 'INSTAGRAM_CREATE_POST',
-    LINKEDIN: 'LINKEDIN_CREATE_POST',
-    PINTEREST: 'PINTEREST_CREATE_PIN',
-  };
-
-  const toolName = toolNameMap[platform];
-
-  let fullCaption = content.caption || '';
-  if (content.hashtags && content.hashtags.length > 0) {
-    const tagString = content.hashtags
-      .map((t) => (t.startsWith('#') ? t : `#${t}`))
-      .join(' ');
-    if (!fullCaption.includes(content.hashtags[0])) {
-      fullCaption = `${fullCaption}\n\n${tagString}`.trim();
+    if (platform === 'INSTAGRAM') {
+      return await publishInstagramContent(session, content);
     }
+
+    if (platform === 'LINKEDIN') {
+      return await publishLinkedInContent(session, content);
+    }
+
+    const toolNameMap: Record<SupportedPlatform, string> = {
+      INSTAGRAM: 'INSTAGRAM_CREATE_POST',
+      LINKEDIN: 'LINKEDIN_CREATE_LINKED_IN_POST',
+      PINTEREST: 'PINTEREST_CREATE_PIN',
+    };
+
+    const toolName = toolNameMap[platform];
+
+    let fullCaption = content.caption || '';
+    if (content.hashtags && content.hashtags.length > 0) {
+      const tagString = content.hashtags
+        .map((t) => (t.startsWith('#') ? t : `#${t}`))
+        .join(' ');
+      if (!fullCaption.includes(content.hashtags[0])) {
+        fullCaption = `${fullCaption}\n\n${tagString}`.trim();
+      }
+    }
+
+    const payload: Record<string, unknown> = {
+      caption: fullCaption,
+      media_urls: content.mediaUrls,
+      media_type: content.mediaType,
+      hashtags: content.hashtags,
+      alt_text: content.altText,
+      text: fullCaption,
+      media: content.mediaUrls,
+      mediaUrls: content.mediaUrls,
+    };
+
+    const result = await session.execute(toolName, payload);
+
+    if (result.error) {
+      console.error(`[Composio] ${toolName} execution error:`, result.error);
+      throw new Error(result.error || `Publishing to ${platform} failed`);
+    }
+
+    const data = (result.data as Record<string, string>) ?? {};
+    return {
+      postId: data.post_id ?? data.id ?? data.postId ?? data.pin_id ?? '',
+      url: data.post_url ?? data.permalink ?? data.url ?? data.pin_url ?? '',
+    };
+  } catch (err) {
+    const formatted = formatComposioError(err);
+    throw new Error(formatted);
   }
-
-  const payload: Record<string, unknown> = {
-    caption: fullCaption,
-    media_urls: content.mediaUrls,
-    media_type: content.mediaType,
-    hashtags: content.hashtags,
-    alt_text: content.altText,
-    text: fullCaption,
-    media: content.mediaUrls,
-    mediaUrls: content.mediaUrls,
-  };
-
-  console.log(`[Composio] Executing ${toolName} for user ${userId} with ${content.mediaUrls.length} media URLs`);
-
-  const result = await session.execute(toolName, payload);
-
-  if (result.error) {
-    console.error(`[Composio] ${toolName} execution error:`, result.error);
-    throw new Error(result.error || `Publishing to ${platform} failed`);
-  }
-
-  const data = (result.data as Record<string, string>) ?? {};
-  return {
-    postId: data.post_id ?? data.id ?? data.postId ?? data.pin_id ?? '',
-    url: data.post_url ?? data.permalink ?? data.url ?? data.pin_url ?? '',
-  };
 }
 
 // ---------------------------------------------------------------------------
@@ -443,14 +663,22 @@ export function buildGeminiImagePrompt(data: {
  * @param promptOrData - Visual description string or structured typography data
  * @param userId - Stable user ID
  * @param aspectRatio - Target aspect ratio: '4:5' | '1:1' | '16:9' | '9:16' | '2:3'
+ * @param customApiKey - Optional user-provided Composio AI key
  * @returns Public URL of the generated image or null
  */
 export async function generateSlideImage(
   promptOrData: string | SlideTypographyData,
   userId: string = 'default-user',
-  aspectRatio: '1:1' | '4:5' | '16:9' | '9:16' | '2:3' = '4:5'
+  aspectRatio: '1:1' | '4:5' | '16:9' | '9:16' | '2:3' = '4:5',
+  customApiKey?: string
 ): Promise<string | null> {
   try {
+    const aiClient = await getAiComposioClient(userId, customApiKey);
+    if (!aiClient) {
+      console.log('[Composio Gemini Image] No user Composio API key configured in AI Settings; skipping AI image generation.');
+      return null;
+    }
+
     const finalPrompt = typeof promptOrData === 'string'
       ? promptOrData
       : buildGeminiImagePrompt({
@@ -458,7 +686,7 @@ export async function generateSlideImage(
           topic: promptOrData.takeLine,
         });
 
-    const session = await composioClient.create(userId);
+    const session = await aiClient.create(userId);
     const result = await session.execute('GEMINI_GENERATE_IMAGE', {
       prompt: finalPrompt,
       aspect_ratio: aspectRatio === '4:5' ? '4:5' : aspectRatio,
@@ -486,16 +714,24 @@ export async function generateSlideImage(
  * @param durationSeconds - Video duration: 4, 6, or 8 seconds (Google Veo requirement)
  * @param aspectRatio - Target aspect ratio: '9:16' | '16:9'
  * @param userId - Stable user ID
+ * @param customApiKey - Optional user-provided Composio AI key
  * @returns Public URL of the generated video file or null
  */
 export async function generateVeoVideo(
   prompt: string,
   durationSeconds: 4 | 6 | 8 = 4,
   aspectRatio: '9:16' | '16:9' = '9:16',
-  userId: string = 'default-user'
+  userId: string = 'default-user',
+  customApiKey?: string
 ): Promise<string | null> {
   try {
-    const session = await composioClient.create(userId);
+    const aiClient = await getAiComposioClient(userId, customApiKey);
+    if (!aiClient) {
+      console.log('[Composio Veo] No user Composio API key configured in AI Settings; skipping Veo video generation.');
+      return null;
+    }
+
+    const session = await aiClient.create(userId);
     console.log(`[Composio Veo] Initiating video generation (${durationSeconds}s, ${aspectRatio})...`);
     
     const result = await session.execute('GEMINI_GENERATE_VIDEOS', {
@@ -539,10 +775,17 @@ export async function generateVeoVideo(
 export async function generateGeminiText(
   prompt: string,
   systemInstruction?: string,
-  userId: string = 'default-user'
+  userId: string = 'default-user',
+  customApiKey?: string
 ): Promise<string | null> {
   try {
-    const session = await composioClient.create(userId);
+    const aiClient = await getAiComposioClient(userId, customApiKey);
+    if (!aiClient) {
+      console.log('[Composio Gemini Text] No user Composio API key configured in AI Settings; skipping text generation.');
+      return null;
+    }
+
+    const session = await aiClient.create(userId);
     const result = await session.execute('GEMINI_GENERATE_CONTENT', {
       prompt,
       model: 'gemini-2.5-flash',
@@ -604,7 +847,8 @@ export async function generateReelWithGemini(
   title: string,
   keyPoints: string[] = [],
   userId: string = 'default-user',
-  reelData?: any
+  reelData?: any,
+  customApiKey?: string
 ): Promise<{
   videoUrl: string;
   localFilePath: string;
@@ -617,20 +861,25 @@ export async function generateReelWithGemini(
   const videoPrompt = `Vertical 9:16 high-tech cinematic motion visual for social media video: "${title}". Key insights: ${keyPoints.slice(0, 3).join(', ')}. Aesthetic: sharp, high contrast, clean cyberpunk developer studio, sleek animations, premium editorial style.`;
 
   try {
-    console.log(`[Composio Gemini Video] Generating Veo video for post ${postId}...`);
-    const remoteUrl = await generateVeoVideo(videoPrompt, 6, '9:16', userId);
-    if (remoteUrl) {
-      const localResult = await downloadAndStoreVideoLocally(remoteUrl, videoFileName);
-      if (localResult) {
-        console.log(`[Composio Gemini Video] Successfully saved local video to ${localResult.localFilePath}`);
-        return {
-          videoUrl: localResult.videoUrl,
-          localFilePath: localResult.localFilePath,
-          posterUrl: `/reels/${posterFileName}`,
-          durationSeconds: 6,
-          scenes: reelData?.scenes || [],
-        };
+    const aiClient = await getAiComposioClient(userId, customApiKey);
+    if (aiClient) {
+      console.log(`[Composio Gemini Video] Generating Veo video for post ${postId}...`);
+      const remoteUrl = await generateVeoVideo(videoPrompt, 6, '9:16', userId, customApiKey);
+      if (remoteUrl) {
+        const localResult = await downloadAndStoreVideoLocally(remoteUrl, videoFileName);
+        if (localResult) {
+          console.log(`[Composio Gemini Video] Successfully saved local video to ${localResult.localFilePath}`);
+          return {
+            videoUrl: localResult.videoUrl,
+            localFilePath: localResult.localFilePath,
+            posterUrl: `/reels/${posterFileName}`,
+            durationSeconds: 6,
+            scenes: reelData?.scenes || [],
+          };
+        }
       }
+    } else {
+      console.log('[Composio Gemini Video] No user Composio API key in AI Settings; using local motion generator.');
     }
   } catch (err) {
     console.warn('[Composio Gemini Video] Remote generation failed, using local generator fallback:', err);

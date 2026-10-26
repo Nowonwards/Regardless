@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { ReactNode } from 'react';
 import { Sidebar } from './Sidebar';
 import { Header } from './Header';
+import { CommandPalette } from '@/components/command-palette/CommandPalette';
 import { cn } from '@/lib/utils';
 
 interface AppLayoutProps {
@@ -17,6 +18,7 @@ export function AppLayout({ children, user }: AppLayoutProps) {
 
   return (
     <div className="h-screen w-full overflow-hidden bg-background text-foreground flex">
+      <CommandPalette />
       <Sidebar
         collapsed={sidebarCollapsed}
         onToggleCollapse={() => setSidebarCollapsed(!sidebarCollapsed)}

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import {
   Sparkles,
@@ -10,9 +10,21 @@ import {
   Minus,
   Plus,
   Check,
+  AlertTriangle,
+  ArrowRight,
+  ExternalLink,
+  X,
 } from 'lucide-react';
 import { Platform, IdeaContent } from '@/types';
 import { cn } from '@/lib/utils';
+import { useToast } from '@/hooks/use-toast';
+
+interface AiErrorState {
+  title: string;
+  message: string;
+  actionUrl: string;
+  actionLabel: string;
+}
 
 interface NewsIdeationFormProps {
   sessionId: string;
@@ -95,6 +107,47 @@ export function NewsIdeationForm({
   const [ideaCount, setIdeaCount] = useState<number>(4);
   const [customKeyword, setCustomKeyword] = useState<string>('');
   const [isGenerating, setIsGenerating] = useState(false);
+  const [aiError, setAiError] = useState<AiErrorState | null>(null);
+  const [hasConnectedAiProvider, setHasConnectedAiProvider] = useState<boolean>(true);
+  const [aiProviderChecked, setAiProviderChecked] = useState<boolean>(false);
+  const { toast } = useToast();
+  const bannerRef = useRef<HTMLDivElement>(null);
+  const sidebarErrorRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let isMounted = true;
+    const checkAiProviders = async () => {
+      try {
+        const res = await fetch('/api/settings/ai');
+        if (res.ok) {
+          const data = await res.json();
+          const config = data?.config;
+          const hasProvider = Boolean(
+            config?.ollama?.connected || config?.composio?.connected
+          );
+          if (isMounted) {
+            setHasConnectedAiProvider(hasProvider);
+            setAiProviderChecked(true);
+            if (!hasProvider) {
+              setAiError({
+                title: 'No AI Provider Connected',
+                message:
+                  'Please visit Settings > AI Providers to connect your Ollama Cloud or Composio API key so post ideas can be generated.',
+                actionUrl: '/settings?tab=ai',
+                actionLabel: 'Connect AI Provider',
+              });
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('Failed to verify AI provider connection status:', err);
+      }
+    };
+    checkAiProviders();
+    return () => {
+      isMounted = false;
+    };
+  }, []);
 
   const togglePlatform = (platform: Platform) => {
     const isConnected = effectiveConnected.includes(platform);
@@ -168,7 +221,35 @@ export function NewsIdeationForm({
   const handleGenerate = async () => {
     if (selectedPlatforms.length === 0 || isGenerating) return;
 
+    const showError = (err: AiErrorState) => {
+      setAiError(err);
+      toast({
+        variant: 'destructive',
+        title: err.title,
+        description: err.message,
+      });
+      setTimeout(() => {
+        if (sidebarErrorRef.current) {
+          sidebarErrorRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        } else if (bannerRef.current) {
+          bannerRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }, 50);
+    };
+
+    if (aiProviderChecked && !hasConnectedAiProvider) {
+      showError({
+        title: 'No AI Provider Connected',
+        message:
+          'Please visit Settings > AI Providers to connect your Ollama Cloud or Composio API key before generating ideas.',
+        actionUrl: '/settings?tab=ai',
+        actionLabel: 'Connect AI Provider',
+      });
+      return;
+    }
+
     setIsGenerating(true);
+    setAiError(null);
 
     const focusChip = FOCUS_CHIPS.find((f) => f.value === focus);
     const focusLabel = focusChip ? focusChip.label : 'All Tech News';
@@ -189,45 +270,127 @@ export function NewsIdeationForm({
         }),
       });
 
-      if (!response.ok) throw new Error('Failed to generate ideas');
+      if (!response.ok) {
+        let errTitle = 'Generation Request Failed';
+        let errMsg = `Server returned HTTP ${response.status}`;
+        let actionUrl = '/settings?tab=ai';
+        let actionLabel = 'Check AI Settings';
+
+        try {
+          const errData = await response.json();
+          if (errData.error || errData.message) {
+            errMsg = errData.message || errData.error;
+          }
+          if (errData.code === 'NO_AI_PROVIDER') {
+            errTitle = 'AI Provider Required';
+            actionLabel = 'Connect AI Provider';
+          } else if (response.status === 401) {
+            errTitle = 'Authentication Required';
+          }
+          if (errData.actionUrl) actionUrl = errData.actionUrl;
+          if (errData.actionLabel) actionLabel = errData.actionLabel;
+        } catch {
+          // Response body was not JSON
+        }
+
+        showError({
+          title: errTitle,
+          message: errMsg,
+          actionUrl,
+          actionLabel,
+        });
+        return;
+      }
 
       const reader = response.body?.getReader();
       const decoder = new TextDecoder();
       let fullContent = '';
+      let streamError: AiErrorState | null = null;
+      let buffer = '';
 
       if (reader) {
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
 
-          const chunk = decoder.decode(value);
-          const lines = chunk.split('\n').filter((line) => line.startsWith('data: '));
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop() || '';
 
-          for (const line of lines) {
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line || !line.startsWith('data:')) continue;
+            const jsonStr = line.replace(/^data:\s*/, '');
+
             try {
-              const data = JSON.parse(line.slice(6));
-              if (data.chunk || data.type === 'chunk') {
+              const data = JSON.parse(jsonStr);
+              if (data.type === 'error' || data.error) {
+                const isAuth =
+                  data.code === 'PROVIDER_AUTH_ERROR' ||
+                  data.code === 'NO_AI_PROVIDER' ||
+                  (data.message || data.error || '').toLowerCase().includes('401') ||
+                  (data.message || data.error || '').toLowerCase().includes('api key');
+
+                streamError = {
+                  title: isAuth ? 'AI Provider Connection Required' : 'Generation Failed',
+                  message:
+                    data.message ||
+                    data.error ||
+                    'An error occurred while generating ideas. Please check your AI provider.',
+                  actionUrl: data.actionUrl || '/settings?tab=ai',
+                  actionLabel:
+                    data.actionLabel ||
+                    (isAuth ? 'Connect AI Provider' : 'Check AI Settings'),
+                };
+              } else if (data.chunk || data.type === 'chunk') {
                 fullContent += data.chunk || '';
               }
             } catch {
-              // Ignore
+              // Ignore boundary parse errors
             }
           }
         }
       }
 
+      if (streamError) {
+        showError(streamError);
+        return;
+      }
+
       const extractedIdeas = extractIdeasFromResponse(fullContent);
 
       if (extractedIdeas.length > 0) {
+        setAiError(null);
         if (onIdeasGenerated) {
           onIdeasGenerated(extractedIdeas);
         }
         if (onSessionUpdate) {
           onSessionUpdate(`Tech Ideation: ${customKeyword || focusLabel}`);
         }
+      } else {
+        const isMissingOrAuth =
+          fullContent.includes('No AI provider') ||
+          fullContent.includes('401') ||
+          fullContent.toLowerCase().includes('invalid api key');
+
+        showError({
+          title: isMissingOrAuth ? 'AI Provider Setup Required' : 'No Ideas Generated',
+          message:
+            fullContent.trim() ||
+            'The AI provider returned an unexpected response format without post ideas. Please verify your AI provider keys in Settings.',
+          actionUrl: '/settings?tab=ai',
+          actionLabel: 'Go to Settings > AI Providers',
+        });
       }
     } catch (error) {
       console.error('Ideation generation failed:', error);
+      const errMsg = error instanceof Error ? error.message : 'Network error';
+      showError({
+        title: 'Generation Failed',
+        message: `Failed to communicate with the ideation service (${errMsg}). Please check your AI provider configuration.`,
+        actionUrl: '/settings?tab=ai',
+        actionLabel: 'Manage AI Providers',
+      });
     } finally {
       setIsGenerating(false);
     }
@@ -240,16 +403,70 @@ export function NewsIdeationForm({
   const currentFocusLabel = FOCUS_CHIPS.find((f) => f.value === focus)?.label || 'All tech news';
 
   return (
-    <div className="flex flex-col min-[1080px]:flex-row items-start gap-8 w-full pb-12">
-      {/* Form on the Left (Flexible) */}
-      <div className="flex-1 w-full space-y-8 min-w-0">
-        {/* Section 1: Platforms */}
+    <div className="w-full space-y-6 pb-12">
+      {/* Prominent Full-Width AI Alert Banner */}
+      {aiError && (
+        <div
+          ref={bannerRef}
+          role="alert"
+          className="w-full border-2 border-red-500 bg-red-500/15 p-4 text-foreground shadow-[4px_4px_0_0_#EF4444] transition-all animate-in fade-in duration-150"
+        >
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-none border-2 border-red-500 bg-red-500 text-white flex items-center justify-center shrink-0 mt-0.5">
+              <AlertTriangle className="h-5 w-5 stroke-[2.5]" />
+            </div>
+            <div className="flex-1 min-w-0 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="font-sans font-bold text-sm text-red-600 dark:text-red-400 uppercase tracking-wide">
+                  {aiError.title}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setAiError(null)}
+                  aria-label="Dismiss error"
+                  className="text-muted-foreground hover:text-foreground p-0.5"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <p className="font-sans text-xs text-foreground/90 leading-relaxed font-medium">
+                {aiError.message}
+              </p>
+              <div className="pt-2 flex items-center gap-3">
+                <Link
+                  href={aiError.actionUrl}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 border-2 border-red-500 bg-red-500 text-white text-xs font-mono font-bold hover:bg-red-600 transition-colors shadow-[2px_2px_0_0_#000000] dark:shadow-[2px_2px_0_0_#ffffff]"
+                >
+                  <span>{aiError.actionLabel}</span>
+                  <ArrowRight className="h-3.5 w-3.5 stroke-[2.5]" />
+                </Link>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="flex flex-col min-[1080px]:flex-row items-start gap-8 w-full">
+        {/* Form on the Left (Flexible) */}
+        <div className="flex-1 w-full space-y-8 min-w-0">
+          {/* Section 1: Platforms */}
         <section className="space-y-3">
-          <div>
-            <h2 className="font-sans font-bold text-lg text-foreground">Platforms</h2>
-            <p className="text-muted-foreground text-sm mt-0.5">
-              Pick where these ideas will be published.
-            </p>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h2 className="font-sans font-bold text-lg text-foreground">Platforms</h2>
+              <p className="text-muted-foreground text-sm mt-0.5">
+                Pick where these ideas will be published.
+              </p>
+            </div>
+            {aiProviderChecked && !hasConnectedAiProvider && (
+              <Link
+                href="/settings?tab=ai"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 border border-red-500 bg-red-500/10 text-red-600 dark:text-red-400 font-mono text-xs font-bold hover:bg-red-500/20 shrink-0 self-start sm:self-auto"
+              >
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                <span>AI Provider Not Connected</span>
+              </Link>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
@@ -473,12 +690,65 @@ export function NewsIdeationForm({
                 {customKeyword.trim() ? customKeyword.trim() : 'Top headlines'}
               </dd>
             </div>
+
+            <div>
+              <dt className="font-mono text-[11px] text-muted-foreground uppercase tracking-wider">
+                AI Provider
+              </dt>
+              <dd className="font-sans font-bold text-sm mt-0.5">
+                {hasConnectedAiProvider ? (
+                  <span className="text-emerald-600 dark:text-emerald-400 font-mono text-xs">
+                    Connected
+                  </span>
+                ) : (
+                  <Link
+                    href="/settings?tab=ai"
+                    className="text-red-500 hover:underline flex items-center gap-1 font-mono text-xs"
+                  >
+                    <AlertTriangle className="h-3 w-3 shrink-0" />
+                    <span>Not connected • Setup</span>
+                  </Link>
+                )}
+              </dd>
+            </div>
           </dl>
 
           <div className="border-t-2 border-border pt-4 space-y-4">
             <p className="text-xs text-muted-foreground leading-relaxed">
               Each idea comes with a hook, an angle, key points and the news sources behind it.
             </p>
+
+            {aiError && (
+              <div
+                ref={sidebarErrorRef}
+                className="border-2 border-red-500 bg-red-500/15 p-4 space-y-3 shadow-[4px_4px_0_0_#EF4444] animate-in fade-in"
+              >
+                <div className="flex items-center justify-between gap-1 text-red-600 dark:text-red-400 font-mono text-xs font-bold uppercase tracking-wider">
+                  <div className="flex items-center gap-1.5">
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-red-500" />
+                    <span>{aiError.title}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAiError(null)}
+                    aria-label="Dismiss error"
+                    className="text-muted-foreground hover:text-foreground"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                <p className="text-xs text-foreground/90 leading-relaxed font-medium">
+                  {aiError.message}
+                </p>
+                <Link
+                  href={aiError.actionUrl}
+                  className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 border-2 border-red-500 bg-red-500 text-white text-xs font-mono font-bold hover:bg-red-600 transition-colors shadow-[2px_2px_0_0_#000000]"
+                >
+                  <span>{aiError.actionLabel}</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              </div>
+            )}
 
             <button
               type="button"
@@ -487,7 +757,9 @@ export function NewsIdeationForm({
               className={cn(
                 'w-full py-3 px-4 font-sans font-bold text-sm border-2 border-border transition-transform flex items-center justify-center gap-2',
                 selectedPlatforms.length > 0 && !isGenerating
-                  ? 'bg-primary text-primary-foreground shadow-[4px_4px_0_0_var(--border)] hover:translate-x-[1px] hover:translate-y-[1px] active:translate-x-[2px] active:translate-y-[2px]'
+                  ? aiError
+                    ? 'bg-red-500 text-white border-red-600 shadow-[4px_4px_0_0_#000000] hover:bg-red-600 active:translate-x-[1px] active:translate-y-[1px]'
+                    : 'bg-primary text-primary-foreground shadow-[4px_4px_0_0_var(--border)] hover:translate-x-[1px] hover:translate-y-[1px] active:translate-x-[2px] active:translate-y-[2px]'
                   : 'bg-primary text-primary-foreground opacity-40 cursor-not-allowed shadow-none'
               )}
             >
@@ -496,6 +768,11 @@ export function NewsIdeationForm({
                   <Loader2 className="h-4 w-4 animate-spin" />
                   <span>Generating ideas...</span>
                 </>
+              ) : aiError ? (
+                <>
+                  <AlertTriangle className="h-4 w-4" />
+                  <span>Retry Idea Generation</span>
+                </>
               ) : (
                 <>
                   <Sparkles className="h-4 w-4" />
@@ -503,9 +780,22 @@ export function NewsIdeationForm({
                 </>
               )}
             </button>
+
+            {aiError && (
+              <div className="text-center pt-1">
+                <Link
+                  href={aiError.actionUrl}
+                  className="text-xs font-mono font-bold text-red-500 hover:underline inline-flex items-center gap-1"
+                >
+                  <span>{aiError.actionLabel}</span>
+                  <ExternalLink className="h-3 w-3" />
+                </Link>
+              </div>
+            )}
           </div>
         </div>
       </div>
     </div>
+  </div>
   );
 }

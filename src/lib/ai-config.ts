@@ -61,6 +61,47 @@ function normalizeCloudModel(model?: string | null): string {
 }
 
 /**
+ * Ensures that the given userId exists in the database User table,
+ * resolving to a valid User ID to guarantee foreign key integrity.
+ */
+async function ensureDbUserId(userId?: string): Promise<string | undefined> {
+  if (!userId) return undefined;
+
+  try {
+    const existing = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true },
+    });
+    if (existing) return existing.id;
+
+    const byEmail = await prisma.user.findFirst({
+      where: { email: userId.toLowerCase().trim() },
+      select: { id: true },
+    });
+    if (byEmail) return byEmail.id;
+
+    const firstUser = await prisma.user.findFirst({
+      select: { id: true },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (firstUser) return firstUser.id;
+
+    const created = await prisma.user.create({
+      data: {
+        id: userId,
+        email: `${userId}@regardless.local`,
+        name: 'User',
+      },
+      select: { id: true },
+    });
+    return created.id;
+  } catch (err) {
+    console.error('[ensureDbUserId] Error validating user:', err);
+    return userId;
+  }
+}
+
+/**
  * Retrieves the raw decrypted/plain AI configuration and credentials.
  */
 export async function getResolvedAiCredentials(
@@ -70,7 +111,8 @@ export async function getResolvedAiCredentials(
   const envOllamaBase = normalizeCloudBaseUrl(process.env.OLLAMA_BASE_URL);
   const envOllamaModel = normalizeCloudModel(process.env.OLLAMA_MODEL);
   const envHfCreds = process.env.HF_CREDENTIALS || null;
-  const envComposioKey = process.env.COMPOSIO_API_KEY || null;
+  // NOTE: process.env.COMPOSIO_API_KEY is reserved strictly for social platform integrations (OAuth/publishing).
+  // AI generation requires a user-provided Composio API key from UserAiSetting.
 
   if (!userId) {
     return {
@@ -78,18 +120,20 @@ export async function getResolvedAiCredentials(
       ollamaBaseUrl: envOllamaBase,
       ollamaModel: envOllamaModel,
       higgsfieldKey: envHfCreds,
-      composioApiKey: envComposioKey,
+      composioApiKey: null,
       routing: {
-        reelProvider: envHfCreds ? 'higgsfield' : 'composio_gemini',
-        slideProvider: envComposioKey ? 'composio_gemini' : 'higgsfield',
-        textProvider: envOllamaKey ? 'ollama' : 'composio_gemini',
+        reelProvider: envHfCreds ? 'higgsfield' : 'local_motion',
+        slideProvider: envHfCreds ? 'higgsfield' : 'og_typography',
+        textProvider: envOllamaKey ? 'ollama' : 'ollama',
       },
     };
   }
 
+  const resolvedUserId = (await ensureDbUserId(userId)) || userId;
+
   try {
     const dbSetting = await prisma.userAiSetting.findUnique({
-      where: { userId },
+      where: { userId: resolvedUserId },
     });
 
     // For authenticated users, credentials must be isolated to their own account.
@@ -100,12 +144,47 @@ export async function getResolvedAiCredentials(
     const higgsfieldKey = dbSetting?.higgsfieldKey?.trim() || null;
     const composioApiKey = dbSetting?.composioApiKey?.trim() || null;
 
-    const reelProvider = (dbSetting?.reelProvider as ReelProvider) ||
-      (higgsfieldKey ? 'higgsfield' : 'composio_gemini');
-    const slideProvider = (dbSetting?.slideProvider as SlideProvider) ||
-      (composioApiKey ? 'composio_gemini' : 'higgsfield');
-    const textProvider = (dbSetting?.textProvider as TextProvider) ||
-      (ollamaApiKey ? 'ollama' : 'composio_gemini');
+    // Determine viable reel provider based on connected keys
+    let reelProvider: ReelProvider = 'local_motion';
+    if (dbSetting?.reelProvider === 'higgsfield' && higgsfieldKey) {
+      reelProvider = 'higgsfield';
+    } else if (dbSetting?.reelProvider === 'composio_gemini' && composioApiKey) {
+      reelProvider = 'composio_gemini';
+    } else if (dbSetting?.reelProvider === 'local_motion') {
+      reelProvider = 'local_motion';
+    } else if (higgsfieldKey) {
+      reelProvider = 'higgsfield';
+    } else if (composioApiKey) {
+      reelProvider = 'composio_gemini';
+    } else {
+      reelProvider = 'local_motion';
+    }
+
+    // Determine viable slide image provider based on connected keys
+    let slideProvider: SlideProvider = 'og_typography';
+    if (dbSetting?.slideProvider === 'composio_gemini' && composioApiKey) {
+      slideProvider = 'composio_gemini';
+    } else if (dbSetting?.slideProvider === 'higgsfield' && higgsfieldKey) {
+      slideProvider = 'higgsfield';
+    } else if (dbSetting?.slideProvider === 'og_typography') {
+      slideProvider = 'og_typography';
+    } else if (composioApiKey) {
+      slideProvider = 'composio_gemini';
+    } else if (higgsfieldKey) {
+      slideProvider = 'higgsfield';
+    } else {
+      slideProvider = 'og_typography';
+    }
+
+    // Determine viable text provider based on connected keys
+    let textProvider: TextProvider = 'ollama';
+    if (dbSetting?.textProvider === 'composio_gemini' && composioApiKey) {
+      textProvider = 'composio_gemini';
+    } else if (dbSetting?.textProvider === 'auto') {
+      textProvider = 'auto';
+    } else {
+      textProvider = 'ollama';
+    }
 
     return {
       ollamaApiKey,
@@ -128,8 +207,8 @@ export async function getResolvedAiCredentials(
       higgsfieldKey: null,
       composioApiKey: null,
       routing: {
-        reelProvider: 'higgsfield',
-        slideProvider: 'composio_gemini',
+        reelProvider: 'local_motion',
+        slideProvider: 'og_typography',
         textProvider: 'ollama',
       },
     };
@@ -140,7 +219,8 @@ export async function getResolvedAiCredentials(
  * Formats user AI configuration for client responses with masked keys.
  */
 export async function getUserAiConfig(userId: string): Promise<UserAiConfigResponse> {
-  const resolved = await getResolvedAiCredentials(userId);
+  const resolvedUserId = (await ensureDbUserId(userId)) || userId;
+  const resolved = await getResolvedAiCredentials(resolvedUserId);
 
   return {
     ollama: {
@@ -173,6 +253,7 @@ export async function disconnectAiProvider(
   userId: string,
   provider: 'ollama' | 'higgsfield' | 'composio'
 ): Promise<UserAiConfigResponse> {
+  const resolvedUserId = (await ensureDbUserId(userId)) || userId;
   const updateData: {
     ollamaApiKey?: string | null;
     higgsfieldKey?: string | null;
@@ -184,17 +265,17 @@ export async function disconnectAiProvider(
   if (provider === 'composio') updateData.composioApiKey = null;
 
   const existing = await prisma.userAiSetting.findUnique({
-    where: { userId },
+    where: { userId: resolvedUserId },
   });
 
   if (existing) {
     await prisma.userAiSetting.update({
-      where: { userId },
+      where: { userId: resolvedUserId },
       data: updateData,
     });
   }
 
-  return getUserAiConfig(userId);
+  return getUserAiConfig(resolvedUserId);
 }
 
 /**
@@ -214,12 +295,14 @@ export async function saveUserAiConfig(
     disconnect?: 'ollama' | 'higgsfield' | 'composio';
   }
 ): Promise<UserAiConfigResponse> {
+  const resolvedUserId = (await ensureDbUserId(userId)) || userId;
+
   if (payload.disconnect) {
-    return disconnectAiProvider(userId, payload.disconnect);
+    return disconnectAiProvider(resolvedUserId, payload.disconnect);
   }
 
   const existing = await prisma.userAiSetting.findUnique({
-    where: { userId },
+    where: { userId: resolvedUserId },
   });
 
   const shouldUpdateKey = (
@@ -227,10 +310,14 @@ export async function saveUserAiConfig(
     currentKey: string | null | undefined
   ) => {
     if (newKey === undefined) return currentKey;
-    if (newKey === null || newKey === '') return null;
-    if (newKey.includes('••••')) return currentKey;
-    const trimmed = newKey.trim();
-    return trimmed.length > 0 ? trimmed : null;
+    if (newKey === null) return null;
+    if (typeof newKey === 'string') {
+      if (newKey.includes('••••')) return currentKey;
+      const trimmed = newKey.trim();
+      if (trimmed.length === 0) return currentKey;
+      return trimmed;
+    }
+    return currentKey;
   };
 
   const ollamaApiKey = shouldUpdateKey(payload.ollamaApiKey, existing?.ollamaApiKey);
@@ -238,9 +325,9 @@ export async function saveUserAiConfig(
   const composioApiKey = shouldUpdateKey(payload.composioApiKey, existing?.composioApiKey);
 
   await prisma.userAiSetting.upsert({
-    where: { userId },
+    where: { userId: resolvedUserId },
     create: {
-      userId,
+      userId: resolvedUserId,
       ollamaApiKey,
       ollamaBaseUrl: payload.ollamaBaseUrl?.trim() || 'https://api.ollama.com',
       ollamaModel: payload.ollamaModel?.trim() || 'gemma4:31b',
@@ -266,5 +353,5 @@ export async function saveUserAiConfig(
     },
   });
 
-  return getUserAiConfig(userId);
+  return getUserAiConfig(resolvedUserId);
 }

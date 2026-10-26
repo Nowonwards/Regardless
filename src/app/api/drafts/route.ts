@@ -346,7 +346,8 @@ export async function POST(request: NextRequest) {
                       totalSlides: draftContent.slides.length,
                     },
                     userId,
-                    '4:5'
+                    '4:5',
+                    aiCreds.composioApiKey || undefined
                   );
                 } catch (imgErr) {
                   console.warn(`[Drafts] Composio Gemini slide image error for slide ${idx + 1}:`, imgErr);
@@ -414,7 +415,8 @@ export async function POST(request: NextRequest) {
                 ideaObj.title,
                 keyPoints,
                 userId,
-                draftContent.reel
+                draftContent.reel,
+                aiCreds.composioApiKey || undefined
               );
             }
 

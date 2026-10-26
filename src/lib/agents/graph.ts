@@ -200,3 +200,26 @@ export const agentGraph = new StateGraph(StateAnnotation)
   });
 
 export const compiledGraph = agentGraph.compile();
+
+export const LANGGRAPH_NODE_LABELS: Record<string, { label: string; activeDetail: string; doneDetail: string }> = {
+  ideation: {
+    label: 'Generating post ideas & angles',
+    activeDetail: 'Synthesizing market context and creative hooks',
+    doneDetail: 'Ideas generated',
+  },
+  draftGeneration: {
+    label: 'Drafting selected post content',
+    activeDetail: 'Creating slide headlines, copy, and visual prompts',
+    doneDetail: 'Draft created',
+  },
+  revision: {
+    label: 'Revising draft from feedback',
+    activeDetail: 'Refining copy and slide structure',
+    doneDetail: 'Revision complete',
+  },
+  tavilySearch: {
+    label: 'Searching live tech news',
+    activeDetail: 'Querying Tavily for verified tech articles',
+    doneDetail: 'Sources retrieved',
+  },
+};

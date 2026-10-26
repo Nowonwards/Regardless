@@ -1,37 +1,20 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
-  Sparkles,
-  Video,
-  Image as ImageIcon,
-  Key,
-  CheckCircle2,
-  XCircle,
-  Loader2,
   RefreshCw,
   Shield,
-  Layers,
-  Sliders,
-  Check,
-  Save,
-  Info,
-  Globe,
-  ExternalLink,
+  Video,
+  Image as ImageIcon,
+  MessageSquare,
+  AlertCircle,
 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { cn } from '@/lib/utils';
+import { ProviderRow } from './ai/ProviderRow';
+import { Meter } from './ai/Meter';
+import { StatusTag } from './ai/StatusTag';
+import { RoutingOption } from './ai/RoutingOption';
+import { SaveBar } from './ai/SaveBar';
+import { useToast } from '@/hooks/use-toast';
 import {
   ReelProvider,
   SlideProvider,
@@ -40,908 +23,958 @@ import {
 } from '@/lib/ai-config';
 
 export const OLLAMA_CLOUD_MODELS = [
-  {
-    value: 'gemma4:31b',
-    label: 'Gemma 4 (31B Parameter)',
-    tag: 'Default • Recommended',
-  },
-  {
-    value: 'gemma4:26b',
-    label: 'Gemma 4 (26B Parameter)',
-    tag: 'High Speed',
-  },
-  {
-    value: 'llama3.3:70b',
-    label: 'Llama 3.3 (70B Parameter)',
-    tag: 'Deep Reasoning',
-  },
-  {
-    value: 'llama3.1:8b',
-    label: 'Llama 3.1 (8B Parameter)',
-    tag: 'Lightweight',
-  },
-  {
-    value: 'qwen2.5:72b',
-    label: 'Qwen 2.5 (72B Parameter)',
-    tag: 'Coding & Tech',
-  },
-  {
-    value: 'deepseek-r1:70b',
-    label: 'DeepSeek R1 (70B Parameter)',
-    tag: 'Reasoning CoT',
-  },
-  {
-    value: 'mistral-large:latest',
-    label: 'Mistral Large',
-    tag: 'Creative Writing',
-  },
+  { value: 'gemma4:31b', label: 'Gemma 4 (31B parameter)' },
+  { value: 'gemma4:26b', label: 'Gemma 4 (26B parameter)' },
+  { value: 'llama3.3:70b', label: 'Llama 3.3 (70B parameter)' },
+  { value: 'llama3.1:8b', label: 'Llama 3.1 (8B parameter)' },
+  { value: 'qwen2.5:72b', label: 'Qwen 2.5 (72B parameter)' },
+  { value: 'deepseek-r1:70b', label: 'DeepSeek R1 (70B parameter)' },
+  { value: 'mistral-large:latest', label: 'Mistral Large' },
 ];
 
-interface ProviderCardProps {
-  id: 'ollama' | 'higgsfield' | 'composio';
-  name: string;
-  tagline: string;
-  badgeLabel: string;
-  connected: boolean;
-  apiKeyInput: string;
-  onApiKeyChange: (val: string) => void;
-  apiKeyPlaceholder: string;
-  extraFieldLabel?: string;
-  extraFieldValue?: string;
-  onExtraFieldChange?: (val: string) => void;
-  extraFieldPlaceholder?: string;
-  modelValue?: string;
-  onModelChange?: (val: string) => void;
-  capabilities: string[];
-  helpUrl: string;
-  helpUrlLabel: string;
-  helpSteps: string[];
-  oauthAction?: React.ReactNode;
-  testing: boolean;
-  onTest: () => void;
-  testResult: { success: boolean; message: string; models?: string[] } | null;
-  disconnecting?: boolean;
-  onDisconnect: () => void;
-}
-
-/**
- * Renders an AI Provider configuration card.
- */
-function ProviderCard({
-  id,
-  name,
-  tagline,
-  badgeLabel,
-  connected,
-  apiKeyInput,
-  onApiKeyChange,
-  apiKeyPlaceholder,
-  extraFieldLabel,
-  extraFieldValue,
-  onExtraFieldChange,
-  extraFieldPlaceholder,
-  modelValue,
-  onModelChange,
-  capabilities,
-  helpUrl,
-  helpUrlLabel,
-  helpSteps,
-  oauthAction,
-  testing,
-  onTest,
-  testResult,
-  disconnecting,
-  onDisconnect,
-}: ProviderCardProps) {
-  const isPredefinedModel = OLLAMA_CLOUD_MODELS.some((m) => m.value === modelValue);
-
-  return (
-    <Card
-      className={cn(
-        'relative rounded-none border border-border transition-all duration-100',
-        'hover:shadow-[4px_4px_0_0_var(--border)]',
-        connected ? 'bg-surface' : 'bg-card'
-      )}
-    >
-      <CardHeader className="pb-3">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-none border border-border bg-card">
-              {id === 'ollama' && <span className="font-mono font-bold text-sm">🦙</span>}
-              {id === 'higgsfield' && <Sparkles className="h-5 w-5 text-amber-500" />}
-              {id === 'composio' && <Layers className="h-5 w-5 text-indigo-500" />}
-            </div>
-            <div>
-              <CardTitle className="text-base font-bold font-display">{name}</CardTitle>
-              <CardDescription className="text-xs font-mono">{tagline}</CardDescription>
-            </div>
-          </div>
-          <Badge
-            variant="outline"
-            className={cn(
-              'text-[10px] font-mono font-bold uppercase tracking-wider border px-2 py-0.5',
-              connected
-                ? 'bg-emerald-500/10 text-emerald-600 border-emerald-500/30'
-                : 'bg-muted text-muted-foreground border-border'
-            )}
-          >
-            {connected ? (
-              <span className="flex items-center gap-1">
-                <CheckCircle2 className="h-3 w-3" /> CONNECTED
-              </span>
-            ) : (
-              <span className="flex items-center gap-1">
-                <XCircle className="h-3 w-3" /> NOT CONNECTED
-              </span>
-            )}
-          </Badge>
-        </div>
-      </CardHeader>
-
-      <CardContent className="space-y-4 pt-1">
-        <div className="flex flex-wrap gap-1.5">
-          {capabilities.map((cap) => (
-            <span
-              key={cap}
-              className="px-2 py-0.5 bg-accent/40 border border-border font-mono text-[10px] text-muted-foreground"
-            >
-              {cap}
-            </span>
-          ))}
-        </div>
-
-        {/* API Key Input */}
-        <div className="space-y-2">
-          <Label className="text-xs font-mono font-bold uppercase tracking-wider">
-            {badgeLabel}
-          </Label>
-          <Input
-            type="password"
-            value={apiKeyInput}
-            onChange={(e) => onApiKeyChange(e.target.value)}
-            placeholder={apiKeyPlaceholder}
-            className="rounded-none border border-border bg-background font-mono text-xs"
-          />
-        </div>
-
-        {/* How to get this key step-by-step guide */}
-        <div className="p-3 border border-border/70 bg-muted/20 space-y-2">
-          <div className="flex items-center justify-between text-[11px] font-mono">
-            <span className="font-bold text-foreground flex items-center gap-1.5">
-              <Info className="h-3.5 w-3.5 text-primary shrink-0" />
-              How to get your {name} key:
-            </span>
-            <a
-              href={helpUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-primary hover:underline font-bold flex items-center gap-1 text-[11px]"
-            >
-              <span>{helpUrlLabel}</span>
-              <ExternalLink className="h-3 w-3 shrink-0" />
-            </a>
-          </div>
-          <ol className="text-[11px] font-mono text-muted-foreground list-decimal list-inside space-y-1">
-            {helpSteps.map((step, idx) => (
-              <li key={idx} className="leading-relaxed">
-                {step}
-              </li>
-            ))}
-          </ol>
-          {oauthAction && <div className="pt-1">{oauthAction}</div>}
-        </div>
-
-        {/* Ollama Cloud Base URL Field */}
-        {extraFieldLabel && onExtraFieldChange && (
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <Label className="text-xs font-mono font-bold uppercase tracking-wider flex items-center gap-1.5">
-                <Globe className="h-3 w-3 text-muted-foreground" />
-                {extraFieldLabel}
-              </Label>
-              {id === 'ollama' && extraFieldValue !== 'https://api.ollama.com' && (
-                <button
-                  type="button"
-                  onClick={() => onExtraFieldChange('https://api.ollama.com')}
-                  className="text-[10px] font-mono text-primary hover:underline font-bold"
-                >
-                  Reset to Cloud
-                </button>
-              )}
-            </div>
-            <Input
-              type="text"
-              value={extraFieldValue || ''}
-              onChange={(e) => onExtraFieldChange(e.target.value)}
-              placeholder={extraFieldPlaceholder}
-              className="rounded-none border border-border bg-background font-mono text-xs"
-            />
-            {id === 'ollama' && (
-              <p className="text-[10px] font-mono text-muted-foreground">
-                Ollama Cloud API URL (no local server required)
-              </p>
-            )}
-          </div>
-        )}
-
-        {/* Model Selection Dropdown for Ollama Cloud */}
-        {id === 'ollama' && onModelChange && (
-          <div className="space-y-2">
-            <Label className="text-xs font-mono font-bold uppercase tracking-wider">
-              Select Cloud Model
-            </Label>
-            <Select
-              value={isPredefinedModel ? modelValue : 'custom'}
-              onValueChange={(val) => {
-                if (val !== 'custom') {
-                  onModelChange(val);
-                }
-              }}
-            >
-              <SelectTrigger className="rounded-none border border-border bg-background font-mono text-xs h-9">
-                <SelectValue placeholder="Select Cloud Model" />
-              </SelectTrigger>
-              <SelectContent className="rounded-none border border-border bg-card">
-                {OLLAMA_CLOUD_MODELS.map((m) => (
-                  <SelectItem key={m.value} value={m.value} className="font-mono text-xs">
-                    <span className="font-bold">{m.label}</span>
-                    <span className="ml-2 text-[10px] text-muted-foreground">
-                      ({m.tag})
-                    </span>
-                  </SelectItem>
-                ))}
-                <SelectItem value="custom" className="font-mono text-xs">
-                  Custom Model Name...
-                </SelectItem>
-              </SelectContent>
-            </Select>
-
-            {(!isPredefinedModel || modelValue === 'custom') && (
-              <Input
-                type="text"
-                value={modelValue === 'custom' ? '' : modelValue}
-                onChange={(e) => onModelChange(e.target.value)}
-                placeholder="Enter custom model tag (e.g. gemma4:31b)"
-                className="rounded-none border border-border bg-background font-mono text-xs mt-1.5"
-              />
-            )}
-            <p className="text-[10px] font-mono text-muted-foreground">
-              Default: Google Gemma 4 (31B Parameter)
-            </p>
-          </div>
-        )}
-
-        {id !== 'ollama' && modelValue !== undefined && onModelChange && (
-          <div className="space-y-2">
-            <Label className="text-xs font-mono font-bold uppercase tracking-wider">
-              Default Model
-            </Label>
-            <Input
-              type="text"
-              value={modelValue}
-              onChange={(e) => onModelChange(e.target.value)}
-              className="rounded-none border border-border bg-background font-mono text-xs"
-            />
-          </div>
-        )}
-
-        {testResult && (
-          <div
-            className={cn(
-              'p-2.5 border text-xs font-mono flex items-start gap-2',
-              testResult.success
-                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-400'
-                : 'bg-destructive/10 border-destructive/30 text-destructive'
-            )}
-          >
-            {testResult.success ? (
-              <Check className="h-4 w-4 shrink-0 mt-0.5" />
-            ) : (
-              <Info className="h-4 w-4 shrink-0 mt-0.5" />
-            )}
-            <span>{testResult.message}</span>
-          </div>
-        )}
-
-        <div className="flex items-center gap-2 pt-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={onTest}
-            disabled={testing}
-            className="flex-1 rounded-none border border-border font-mono text-xs font-bold uppercase"
-          >
-            {testing ? (
-              <span className="flex items-center gap-1.5">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" /> TESTING...
-              </span>
-            ) : (
-              <span className="flex items-center gap-1.5">
-                <RefreshCw className="h-3.5 w-3.5" /> TEST CONNECTION
-              </span>
-            )}
-          </Button>
-
-          {connected && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={onDisconnect}
-              disabled={disconnecting}
-              className="rounded-none border border-destructive/30 text-destructive hover:bg-destructive/10 font-mono text-xs font-bold uppercase"
-            >
-              {disconnecting ? (
-                <span className="flex items-center gap-1.5">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" /> DISCONNECTING...
-                </span>
-              ) : (
-                'DISCONNECT'
-              )}
-            </Button>
-          )}
-        </div>
-      </CardContent>
-    </Card>
-  );
-}
-
-interface RoutingCardOptionProps {
-  label: string;
-  desc: string;
-  tag: string;
-  selected: boolean;
-  onClick: () => void;
-}
-
-/**
- * Renders an option card for task routing.
- */
-function RoutingOption({ label, desc, tag, selected, onClick }: RoutingCardOptionProps) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn(
-        'w-full text-left p-3 border transition-all duration-100 flex items-start justify-between gap-3',
-        selected
-          ? 'border-primary bg-primary/10 shadow-[2px_2px_0_0_var(--primary)]'
-          : 'border-border bg-card hover:bg-accent/40'
-      )}
-    >
-      <div className="space-y-1">
-        <div className="flex items-center gap-2">
-          <p className="font-bold font-mono text-xs uppercase tracking-wider">{label}</p>
-          <span className="px-1.5 py-0.2 border border-border font-mono text-[9px] text-muted-foreground uppercase">
-            {tag}
-          </span>
-        </div>
-        <p className="text-[11px] text-muted-foreground leading-snug">{desc}</p>
-      </div>
-      <div
-        className={cn(
-          'w-4 h-4 rounded-none border flex items-center justify-center shrink-0 mt-0.5',
-          selected ? 'border-primary bg-primary text-primary-foreground' : 'border-border'
-        )}
-      >
-        {selected && <Check className="h-3 w-3 stroke-[3]" />}
-      </div>
-    </button>
-  );
-}
-
-/**
- * Main AI Providers and Model Routing component.
- */
 export function AiProvidersTab() {
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [saveSuccess, setSaveSuccess] = useState(false);
+  const { toast } = useToast();
 
-  // Provider Keys & States
+  const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+
+  // Connection states
+  const [ollamaConnected, setOllamaConnected] = useState(false);
+  const [ollamaMaskedKey, setOllamaMaskedKey] = useState<string | null>(null);
   const [ollamaKey, setOllamaKey] = useState('');
   const [ollamaBaseUrl, setOllamaBaseUrl] = useState('https://api.ollama.com');
   const [ollamaModel, setOllamaModel] = useState('gemma4:31b');
-  const [ollamaConnected, setOllamaConnected] = useState(false);
 
-  const [hfKey, setHfKey] = useState('');
   const [hfConnected, setHfConnected] = useState(false);
+  const [hfMaskedKey, setHfMaskedKey] = useState<string | null>(null);
+  const [hfKey, setHfKey] = useState('');
 
-  const [composioKey, setComposioKey] = useState('');
   const [composioConnected, setComposioConnected] = useState(false);
+  const [composioMaskedKey, setComposioMaskedKey] = useState<string | null>(null);
+  const [composioKey, setComposioKey] = useState('');
 
-  // Routing preferences
-  const [reelProvider, setReelProvider] = useState<ReelProvider>('higgsfield');
-  const [slideProvider, setSlideProvider] = useState<SlideProvider>('composio_gemini');
-  const [textProvider, setTextProvider] = useState<TextProvider>('ollama');
+  // Routing choices
+  const [reelProvider, setReelProvider] = useState<ReelProvider>('local_motion');
+  const [slideProvider, setSlideProvider] = useState<SlideProvider>('og_typography');
+  const [textProvider, setTextProvider] = useState<TextProvider>('auto');
 
-  // Test states
-  const [testingOllama, setTestingOllama] = useState(false);
+  // Baseline saved configuration for dirty comparison
+  const savedStateRef = useRef({
+    reelProvider: 'local_motion' as ReelProvider,
+    slideProvider: 'og_typography' as SlideProvider,
+    textProvider: 'auto' as TextProvider,
+    ollamaBaseUrl: 'https://api.ollama.com',
+    ollamaModel: 'gemma4:31b',
+  });
+
+  const [isDirty, setIsDirty] = useState(false);
+  const [savingRouting, setSavingRouting] = useState(false);
+
+  // Single provider open state (one at a time)
+  const [openProvider, setOpenProvider] = useState<'ollama' | 'higgsfield' | 'composio' | null>(
+    'ollama'
+  );
+
+  // Testing & Saving states per provider
+  const [testingProvider, setTestingProvider] = useState<'ollama' | 'higgsfield' | 'composio' | null>(
+    null
+  );
+  const [savingKeyProvider, setSavingKeyProvider] = useState<
+    'ollama' | 'higgsfield' | 'composio' | null
+  >(null);
+  const [disconnectingProvider, setDisconnectingProvider] = useState<
+    'ollama' | 'higgsfield' | 'composio' | null
+  >(null);
+
   const [testResultOllama, setTestResultOllama] = useState<{
     success: boolean;
     message: string;
-    models?: string[];
   } | null>(null);
-
-  const [testingHf, setTestingHf] = useState(false);
   const [testResultHf, setTestResultHf] = useState<{
     success: boolean;
     message: string;
   } | null>(null);
-
-  const [testingComposio, setTestingComposio] = useState(false);
   const [testResultComposio, setTestResultComposio] = useState<{
     success: boolean;
     message: string;
   } | null>(null);
 
-  useEffect(() => {
-    fetchConfig();
-  }, []);
+  // Check dirty state against saved baseline
+  const checkDirty = useCallback(
+    (
+      rProvider: ReelProvider,
+      sProvider: SlideProvider,
+      tProvider: TextProvider,
+      bUrl: string,
+      mod: string
+    ) => {
+      const saved = savedStateRef.current;
+      const dirty =
+        rProvider !== saved.reelProvider ||
+        sProvider !== saved.slideProvider ||
+        tProvider !== saved.textProvider ||
+        bUrl !== saved.ollamaBaseUrl ||
+        mod !== saved.ollamaModel;
+      setIsDirty(dirty);
+    },
+    []
+  );
 
-  /**
-   * Loads AI configurations from backend.
-   */
-  const fetchConfig = async () => {
+  // Fetch initial config from server
+  const fetchConfig = useCallback(async () => {
     setLoading(true);
+    setFetchError(null);
     try {
       const res = await fetch('/api/settings/ai');
-      const data = await res.json();
-      if (data.config) {
-        const c: UserAiConfigResponse = data.config;
-        setOllamaKey(c.ollama.apiKeyMasked || '');
-
-        const rawBase = c.ollama.baseUrl || 'https://api.ollama.com';
-        setOllamaBaseUrl(
-          rawBase.includes('127.0.0.1') || rawBase.includes('localhost')
-            ? 'https://api.ollama.com'
-            : rawBase
-        );
-
-        const rawModel = c.ollama.model || 'gemma4:31b';
-        setOllamaModel(
-          rawModel === 'gemma4:31b-cloud' || !rawModel ? 'gemma4:31b' : rawModel
-        );
-        setOllamaConnected(c.ollama.connected);
-
-        setHfKey(c.higgsfield.apiKeyMasked || '');
-        setHfConnected(c.higgsfield.connected);
-
-        setComposioKey(c.composio.apiKeyMasked || '');
-        setComposioConnected(c.composio.connected);
-
-        if (c.routing) {
-          setReelProvider(c.routing.reelProvider || 'higgsfield');
-          setSlideProvider(c.routing.slideProvider || 'composio_gemini');
-          setTextProvider(c.routing.textProvider || 'ollama');
-        }
+      if (res.status >= 400 || res.ok === false) {
+        throw new Error(`Failed to load AI settings (HTTP ${res.status || 500})`);
       }
-    } catch (e) {
-      console.error('Failed to fetch AI settings:', e);
+      const data: { config: UserAiConfigResponse } = await res.json();
+      const cfg = data.config;
+
+      const isOllamaConn = Boolean(cfg.ollama.connected && cfg.ollama.hasKey);
+      const isHfConn = Boolean(cfg.higgsfield.connected && cfg.higgsfield.hasKey);
+      const isCompConn = Boolean(cfg.composio.connected && cfg.composio.hasKey);
+
+      setOllamaConnected(isOllamaConn);
+      setOllamaMaskedKey(cfg.ollama.apiKeyMasked || null);
+      const bUrl = cfg.ollama.baseUrl || 'https://api.ollama.com';
+      const mod = cfg.ollama.model || 'gemma4:31b';
+      setOllamaBaseUrl(bUrl);
+      setOllamaModel(mod);
+
+      setHfConnected(isHfConn);
+      setHfMaskedKey(cfg.higgsfield.apiKeyMasked || null);
+
+      setComposioConnected(isCompConn);
+      setComposioMaskedKey(cfg.composio.apiKeyMasked || null);
+
+      // Routing with automatic fallback to built-ins if provider disconnected
+      let rReel = cfg.routing.reelProvider || 'local_motion';
+      let rSlide = cfg.routing.slideProvider || 'og_typography';
+      let rText = cfg.routing.textProvider || 'auto';
+
+      let fallbackNeeded = false;
+      if (rReel === 'higgsfield' && !isHfConn) {
+        rReel = 'local_motion';
+        fallbackNeeded = true;
+      } else if (rReel === 'composio_gemini' && !isCompConn) {
+        rReel = 'local_motion';
+        fallbackNeeded = true;
+      }
+
+      if (rSlide === 'composio_gemini' && !isCompConn) {
+        rSlide = 'og_typography';
+        fallbackNeeded = true;
+      } else if (rSlide === 'higgsfield' && !isHfConn) {
+        rSlide = 'og_typography';
+        fallbackNeeded = true;
+      }
+
+      if (rText === 'ollama' && !isOllamaConn) {
+        rText = 'auto';
+        fallbackNeeded = true;
+      } else if (rText === 'composio_gemini' && !isCompConn) {
+        rText = 'auto';
+        fallbackNeeded = true;
+      }
+
+      setReelProvider(rReel);
+      setSlideProvider(rSlide);
+      setTextProvider(rText);
+
+      savedStateRef.current = {
+        reelProvider: rReel,
+        slideProvider: rSlide,
+        textProvider: rText,
+        ollamaBaseUrl: bUrl,
+        ollamaModel: mod,
+      };
+
+      if (fallbackNeeded) {
+        setIsDirty(true);
+      } else {
+        setIsDirty(false);
+      }
+
+      // Default open row: first connected, otherwise 'ollama'
+      if (isOllamaConn) {
+        setOpenProvider('ollama');
+      } else if (isHfConn) {
+        setOpenProvider('higgsfield');
+      } else if (isCompConn) {
+        setOpenProvider('composio');
+      } else {
+        setOpenProvider('ollama');
+      }
+    } catch (err: any) {
+      console.error('Fetch AI settings error:', err);
+      setFetchError(err?.message || 'Failed to load AI providers');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
-  /**
-   * Tests a provider connection.
-   */
+  useEffect(() => {
+    fetchConfig();
+  }, [fetchConfig]);
+
+  // Warn on tab/window close if unsaved changes exist
+  useEffect(() => {
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (isDirty) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isDirty]);
+
+  // Test provider connection
   const handleTestProvider = async (provider: 'ollama' | 'higgsfield' | 'composio') => {
-    if (provider === 'ollama') {
-      setTestingOllama(true);
-      setTestResultOllama(null);
-      try {
-        const res = await fetch('/api/settings/ai/test', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            provider: 'ollama',
-            apiKey: ollamaKey,
-            baseUrl: ollamaBaseUrl,
-            model: ollamaModel,
-          }),
-        });
-        const data = await res.json();
-        setTestResultOllama(data);
-        if (data.success) setOllamaConnected(true);
-      } catch {
-        setTestResultOllama({ success: false, message: 'Network test failed' });
-      } finally {
-        setTestingOllama(false);
-      }
-    }
+    setTestingProvider(provider);
+    if (provider === 'ollama') setTestResultOllama(null);
+    if (provider === 'higgsfield') setTestResultHf(null);
+    if (provider === 'composio') setTestResultComposio(null);
 
-    if (provider === 'higgsfield') {
-      setTestingHf(true);
-      setTestResultHf(null);
-      try {
-        const res = await fetch('/api/settings/ai/test', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ provider: 'higgsfield', credentials: hfKey }),
-        });
-        const data = await res.json();
-        setTestResultHf(data);
-        if (data.success) setHfConnected(true);
-      } catch {
-        setTestResultHf({ success: false, message: 'Network test failed' });
-      } finally {
-        setTestingHf(false);
+    try {
+      const payload: Record<string, any> = { provider };
+      if (provider === 'ollama') {
+        payload.apiKey = ollamaKey.trim() || undefined;
+        payload.baseUrl = ollamaBaseUrl.trim() || undefined;
+        payload.model = ollamaModel.trim() || undefined;
+      } else if (provider === 'higgsfield') {
+        payload.apiKey = hfKey.trim() || undefined;
+        payload.credentials = hfKey.trim() || undefined;
+      } else if (provider === 'composio') {
+        payload.apiKey = composioKey.trim() || undefined;
       }
-    }
 
-    if (provider === 'composio') {
-      setTestingComposio(true);
-      setTestResultComposio(null);
-      try {
-        const res = await fetch('/api/settings/ai/test', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ provider: 'composio', apiKey: composioKey }),
-        });
-        const data = await res.json();
-        setTestResultComposio(data);
-        if (data.success) setComposioConnected(true);
-      } catch {
-        setTestResultComposio({ success: false, message: 'Network test failed' });
-      } finally {
-        setTestingComposio(false);
+      const res = await fetch('/api/settings/ai/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+
+      const result = {
+        success: Boolean(data.success),
+        message: data.success ? 'Connection OK' : data.message || 'Connection failed',
+      };
+
+      if (provider === 'ollama') setTestResultOllama(result);
+      if (provider === 'higgsfield') setTestResultHf(result);
+      if (provider === 'composio') setTestResultComposio(result);
+
+      if (data.success && data.config) {
+        if (provider === 'ollama') {
+          setOllamaConnected(true);
+          setOllamaMaskedKey(data.config.ollama.apiKeyMasked || null);
+          setOllamaKey('');
+        } else if (provider === 'higgsfield') {
+          setHfConnected(true);
+          setHfMaskedKey(data.config.higgsfield.apiKeyMasked || null);
+          setHfKey('');
+        } else if (provider === 'composio') {
+          setComposioConnected(true);
+          setComposioMaskedKey(data.config.composio.apiKeyMasked || null);
+          setComposioKey('');
+        }
       }
+    } catch (err: any) {
+      const fail = { success: false, message: 'Connection test failed' };
+      if (provider === 'ollama') setTestResultOllama(fail);
+      if (provider === 'higgsfield') setTestResultHf(fail);
+      if (provider === 'composio') setTestResultComposio(fail);
+    } finally {
+      setTestingProvider(null);
     }
   };
 
-  /**
-   * Saves updated AI provider settings and routing choices.
-   */
-  const handleSave = async () => {
-    setSaving(true);
-    setSaveSuccess(false);
+  // Save single provider key
+  const handleSaveKey = async (provider: 'ollama' | 'higgsfield' | 'composio') => {
+    setSavingKeyProvider(provider);
+    const providerName =
+      provider === 'ollama'
+        ? 'Ollama Cloud'
+        : provider === 'higgsfield'
+        ? 'Higgsfield AI'
+        : 'Composio (Gemini and Veo)';
+
     try {
+      const payload: Record<string, any> = {};
+      if (provider === 'ollama') {
+        if (!ollamaKey.trim() && !ollamaConnected) {
+          toast({
+            title: 'Key required',
+            description: 'Paste an Ollama Cloud API key first.',
+            variant: 'destructive',
+          });
+          setSavingKeyProvider(null);
+          return;
+        }
+        if (ollamaKey.trim()) payload.ollamaApiKey = ollamaKey.trim();
+        payload.ollamaBaseUrl = ollamaBaseUrl.trim();
+        payload.ollamaModel = ollamaModel.trim();
+      } else if (provider === 'higgsfield') {
+        if (!hfKey.trim() && !hfConnected) {
+          toast({
+            title: 'Key required',
+            description: 'Paste Higgsfield credentials or secret key first.',
+            variant: 'destructive',
+          });
+          setSavingKeyProvider(null);
+          return;
+        }
+        if (hfKey.trim()) payload.higgsfieldKey = hfKey.trim();
+      } else if (provider === 'composio') {
+        if (!composioKey.trim() && !composioConnected) {
+          toast({
+            title: 'Key required',
+            description: 'Paste a Composio API key first.',
+            variant: 'destructive',
+          });
+          setSavingKeyProvider(null);
+          return;
+        }
+        if (composioKey.trim()) payload.composioApiKey = composioKey.trim();
+      }
+
       const res = await fetch('/api/settings/ai', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ollamaApiKey: ollamaKey,
-          ollamaBaseUrl: ollamaBaseUrl,
-          ollamaModel: ollamaModel,
-          higgsfieldKey: hfKey,
-          composioApiKey: composioKey,
-          reelProvider,
-          slideProvider,
-          textProvider,
-        }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
-      if (data.success) {
-        setSaveSuccess(true);
-        setTimeout(() => setSaveSuccess(false), 4000);
-        fetchConfig();
+
+      if (data.success && data.config) {
+        toast({
+          title: 'Success',
+          description: `${providerName} key saved`,
+        });
+
+        if (provider === 'ollama') {
+          setOllamaConnected(true);
+          setOllamaMaskedKey(data.config.ollama.apiKeyMasked || null);
+          setOllamaKey('');
+          setTestResultOllama(null);
+        } else if (provider === 'higgsfield') {
+          setHfConnected(true);
+          setHfMaskedKey(data.config.higgsfield.apiKeyMasked || null);
+          setHfKey('');
+          setTestResultHf(null);
+        } else if (provider === 'composio') {
+          setComposioConnected(true);
+          setComposioMaskedKey(data.config.composio.apiKeyMasked || null);
+          setComposioKey('');
+          setTestResultComposio(null);
+        }
+      } else {
+        toast({
+          title: 'Save failed',
+          description: data.error || 'Failed to save provider key',
+          variant: 'destructive',
+        });
       }
-    } catch (e) {
-      console.error('Failed to save AI configuration:', e);
+    } catch (err: any) {
+      toast({
+        title: 'Error',
+        description: err?.message || 'Failed to communicate with server',
+        variant: 'destructive',
+      });
     } finally {
-      setSaving(false);
+      setSavingKeyProvider(null);
     }
   };
 
-  const [disconnectingProvider, setDisconnectingProvider] = useState<string | null>(null);
-
-  /**
-   * Disconnects a provider by calling DELETE /api/settings/ai?provider=...
-   */
+  // Disconnect single provider
   const handleDisconnect = async (provider: 'ollama' | 'higgsfield' | 'composio') => {
+    const providerName =
+      provider === 'ollama'
+        ? 'Ollama Cloud'
+        : provider === 'higgsfield'
+        ? 'Higgsfield AI'
+        : 'Composio (Gemini and Veo)';
+
     setDisconnectingProvider(provider);
     try {
       const res = await fetch(`/api/settings/ai?provider=${provider}`, {
         method: 'DELETE',
       });
       const data = await res.json();
+
       if (data.success) {
+        toast({
+          title: 'Disconnected',
+          description: `${providerName} disconnected`,
+        });
+
         if (provider === 'ollama') {
-          setOllamaKey('');
           setOllamaConnected(false);
+          setOllamaMaskedKey(null);
+          setOllamaKey('');
           setTestResultOllama(null);
         } else if (provider === 'higgsfield') {
-          setHfKey('');
           setHfConnected(false);
+          setHfMaskedKey(null);
+          setHfKey('');
           setTestResultHf(null);
         } else if (provider === 'composio') {
-          setComposioKey('');
           setComposioConnected(false);
+          setComposioMaskedKey(null);
+          setComposioKey('');
           setTestResultComposio(null);
         }
+
+        // Move any task using this provider to its built-in engine and mark dirty
+        let newReel = reelProvider;
+        let newSlide = slideProvider;
+        let newText = textProvider;
+        let changed = false;
+
+        if (provider === 'higgsfield' && newReel === 'higgsfield') {
+          newReel = 'local_motion';
+          changed = true;
+        }
+        if (provider === 'composio' && newReel === 'composio_gemini') {
+          newReel = 'local_motion';
+          changed = true;
+        }
+
+        if (provider === 'composio' && newSlide === 'composio_gemini') {
+          newSlide = 'og_typography';
+          changed = true;
+        }
+        if (provider === 'higgsfield' && newSlide === 'higgsfield') {
+          newSlide = 'og_typography';
+          changed = true;
+        }
+
+        if (provider === 'ollama' && newText === 'ollama') {
+          newText = 'auto';
+          changed = true;
+        }
+        if (provider === 'composio' && newText === 'composio_gemini') {
+          newText = 'auto';
+          changed = true;
+        }
+
+        if (changed) {
+          setReelProvider(newReel);
+          setSlideProvider(newSlide);
+          setTextProvider(newText);
+          setIsDirty(true);
+        }
+      } else {
+        toast({
+          title: 'Disconnect failed',
+          description: data.error || 'Failed to disconnect provider',
+          variant: 'destructive',
+        });
       }
-    } catch (e) {
-      console.error(`Failed to disconnect ${provider}:`, e);
+    } catch (err: any) {
+      toast({
+        title: 'Error',
+        description: err?.message || 'Failed to disconnect provider',
+        variant: 'destructive',
+      });
     } finally {
       setDisconnectingProvider(null);
     }
   };
 
+  // Sticky save bar: save changes
+  const handleSaveRoutingAndConfig = async () => {
+    setSavingRouting(true);
+    try {
+      const payload = {
+        reelProvider,
+        slideProvider,
+        textProvider,
+        ollamaBaseUrl: ollamaBaseUrl.trim(),
+        ollamaModel: ollamaModel.trim(),
+      };
+
+      const res = await fetch('/api/settings/ai', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+
+      if (data.success) {
+        toast({
+          title: 'Saved',
+          description: 'Configuration and routing saved',
+        });
+
+        savedStateRef.current = {
+          reelProvider,
+          slideProvider,
+          textProvider,
+          ollamaBaseUrl,
+          ollamaModel,
+        };
+        setIsDirty(false);
+      } else {
+        toast({
+          title: 'Save failed',
+          description: data.error || 'Failed to save configuration',
+          variant: 'destructive',
+        });
+      }
+    } catch (err: any) {
+      toast({
+        title: 'Error',
+        description: err?.message || 'Network error saving configuration',
+        variant: 'destructive',
+      });
+    } finally {
+      setSavingRouting(false);
+    }
+  };
+
+  // Sticky save bar: discard
+  const handleDiscard = () => {
+    const saved = savedStateRef.current;
+    setReelProvider(saved.reelProvider);
+    setSlideProvider(saved.slideProvider);
+    setTextProvider(saved.textProvider);
+    setOllamaBaseUrl(saved.ollamaBaseUrl);
+    setOllamaModel(saved.ollamaModel);
+    setIsDirty(false);
+  };
+
+  // Locked routing option click handler
+  const handleLockedOptionClick = (
+    neededProvider: 'ollama' | 'higgsfield' | 'composio',
+    neededProviderName: string
+  ) => {
+    setOpenProvider(neededProvider);
+    toast({
+      title: 'Provider locked',
+      description: `Connect ${neededProviderName} to use this engine`,
+    });
+    setTimeout(() => {
+      const row = document.getElementById(`provider-row-${neededProvider}`);
+      row?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 50);
+  };
+
   const connectedCount = [ollamaConnected, hfConnected, composioConnected].filter(Boolean).length;
 
+  // Loading skeleton state (plain bordered skeleton boxes, no shimmer gradient)
   if (loading) {
     return (
-      <Card className="rounded-none border border-border">
-        <CardContent className="flex items-center justify-center h-64">
-          <Loader2 className="h-8 w-8 animate-spin" />
-        </CardContent>
-      </Card>
+      <div className="space-y-4">
+        <div className="flex items-center justify-between py-2">
+          <div className="space-y-2">
+            <div className="h-7 w-48 border-2 border-border bg-card" />
+            <div className="h-4 w-72 border-2 border-border bg-card" />
+          </div>
+          <div className="h-8 w-32 border-2 border-border bg-card" />
+        </div>
+        {[1, 2, 3].map((i) => (
+          <div key={i} className="h-20 border-2 border-border bg-card" />
+        ))}
+        <div className="h-48 border-2 border-border bg-card mt-8" />
+      </div>
+    );
+  }
+
+  // Error state
+  if (fetchError) {
+    return (
+      <div className="border-2 border-[var(--bad)] bg-card p-6 space-y-4">
+        <div className="flex items-center gap-2 text-[var(--bad)] font-sans font-bold text-base">
+          <AlertCircle className="h-5 w-5" />
+          <span>Failed to load AI providers</span>
+        </div>
+        <p className="font-mono text-xs text-muted-foreground">{fetchError}</p>
+        <button
+          type="button"
+          onClick={fetchConfig}
+          className="font-sans font-bold text-sm px-4 py-2 border-2 border-border bg-card text-foreground cursor-pointer shadow-[3px_3px_0_0_var(--border)] active:translate-x-[2px] active:translate-y-[2px]"
+        >
+          Retry
+        </button>
+      </div>
     );
   }
 
   return (
-    <div className="space-y-8">
-      {/* Header Stat & Intro */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div className="space-y-6">
+      {/* 1. Header row */}
+      <div className="flex items-end gap-4 flex-wrap justify-between pb-2">
         <div>
-          <h2 className="text-xl font-bold font-display">AI Provider Connections</h2>
-          <p className="text-muted-foreground text-xs font-mono mt-0.5">
-            Connect Ollama Cloud, Higgsfield AI, and Composio (Google Gemini & Veo).
+          <h2 className="text-2xl font-extrabold tracking-tight font-sans text-foreground leading-tight">
+            AI providers
+          </h2>
+          <p className="text-sm text-[var(--dim)] mt-0.5 font-sans">
+            Connect the engines Regardless can use. Open a provider to add its key.
           </p>
         </div>
-        <Badge variant="outline" className="text-xs font-mono border self-start sm:self-auto">
-          {connectedCount} OF 3 CONNECTED
-        </Badge>
+
+        <div className="flex items-center gap-3.5 flex-wrap">
+          {/* 3-segment meter */}
+          <Meter connectedCount={connectedCount} />
+
+          {/* Status count tag */}
+          <StatusTag
+            label={`${connectedCount} of 3 connected`}
+            variant={connectedCount > 0 ? 'on' : 'off'}
+          />
+
+          {/* Small secondary Refresh button */}
+          <button
+            type="button"
+            onClick={fetchConfig}
+            className="font-sans font-bold text-[13px] px-[11px] py-[5px] border-2 border-border bg-card text-foreground cursor-pointer shadow-[3px_3px_0_0_var(--border)] active:translate-x-[2px] active:translate-y-[2px] active:shadow-[1px_1px_0_0_var(--border)] inline-flex items-center gap-1.5 hover:bg-muted focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2 transition-transform"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>Refresh</span>
+          </button>
+        </div>
       </div>
 
-      {/* 3 Provider Cards */}
-      <div className="grid gap-6 md:grid-cols-3">
+      {/* 2. Provider rows (one open at a time) */}
+      <div className="space-y-4">
         {/* Ollama Cloud */}
-        <ProviderCard
+        <ProviderRow
           id="ollama"
           name="Ollama Cloud"
-          tagline="Text & idea generation, chat streaming"
-          badgeLabel="Ollama Cloud API Key"
+          desc="Text and idea generation, chat streaming"
+          tags={['Ideation', 'Post copy', 'Streaming chat']}
           connected={ollamaConnected}
-          apiKeyInput={ollamaKey}
-          onApiKeyChange={setOllamaKey}
-          apiKeyPlaceholder="ollama_api_..."
-          extraFieldLabel="Ollama Base URL"
-          extraFieldValue={ollamaBaseUrl}
-          onExtraFieldChange={setOllamaBaseUrl}
-          extraFieldPlaceholder="https://api.ollama.com"
-          modelValue={ollamaModel}
-          onModelChange={setOllamaModel}
-          capabilities={['Ideation', 'Post Copy', 'Streaming Chat']}
-          helpUrl="https://ollama.com/settings/keys"
-          helpUrlLabel="ollama.com/settings/keys"
-          helpSteps={[
-            'Sign in to your account at ollama.com (or create a free account).',
-            'Go to your Account Settings > API Keys section.',
-            'Copy your Cloud API key and paste it into the field above.',
-            'Cloud model defaults to gemma4:31b (Google Gemma 4 31B Parameter).',
+          isOpen={openProvider === 'ollama'}
+          onToggle={() =>
+            setOpenProvider(openProvider === 'ollama' ? null : 'ollama')
+          }
+          maskedKey={ollamaMaskedKey}
+          keyInput={ollamaKey}
+          onKeyInputChange={setOllamaKey}
+          keyLabel="Ollama Cloud API key"
+          keyPlaceholder={
+            ollamaConnected
+              ? 'Paste a new key to replace the active one'
+              : 'ollama_api_...'
+          }
+          docsUrl="https://ollama.com/settings/keys"
+          docsUrlLabel="ollama.com/settings/keys"
+          steps={[
+            'Sign in at ollama.com, or create a free account.',
+            'Open Account settings, then API keys.',
+            'Copy your Cloud API key and paste it into the field.',
+            'The cloud model defaults to gemma4:31b (Google Gemma 4 31B).',
           ]}
-          testing={testingOllama}
+          baseUrl={ollamaBaseUrl}
+          onBaseUrlChange={(val) => {
+            setOllamaBaseUrl(val);
+            checkDirty(reelProvider, slideProvider, textProvider, val, ollamaModel);
+          }}
+          model={ollamaModel}
+          onModelChange={(val) => {
+            setOllamaModel(val);
+            checkDirty(reelProvider, slideProvider, textProvider, ollamaBaseUrl, val);
+          }}
+          modelOptions={OLLAMA_CLOUD_MODELS}
           onTest={() => handleTestProvider('ollama')}
+          testing={testingProvider === 'ollama'}
           testResult={testResultOllama}
-          disconnecting={disconnectingProvider === 'ollama'}
+          onSaveKey={() => handleSaveKey('ollama')}
+          savingKey={savingKeyProvider === 'ollama'}
           onDisconnect={() => handleDisconnect('ollama')}
+          disconnecting={disconnectingProvider === 'ollama'}
         />
 
         {/* Higgsfield AI */}
-        <ProviderCard
+        <ProviderRow
           id="higgsfield"
           name="Higgsfield AI"
-          tagline="Cinema-grade video reels & slide visuals"
-          badgeLabel="Higgsfield Credentials / Key"
+          desc="Cinema-grade video reels and slide visuals"
+          tags={['Seedance 2.5 Reels', 'Soul Text2Image', '9:16 video']}
           connected={hfConnected}
-          apiKeyInput={hfKey}
-          onApiKeyChange={setHfKey}
-          apiKeyPlaceholder="hf_credentials_..."
-          capabilities={['Seedance 2.5 Reels', 'Soul Text2Image', '9:16 Video']}
-          helpUrl="https://cloud.higgsfield.ai"
-          helpUrlLabel="cloud.higgsfield.ai"
-          helpSteps={[
-            'Log in to the Higgsfield Cloud console at cloud.higgsfield.ai.',
-            'Navigate to Developer / API Credentials.',
-            'Generate a new secret key and paste it above.',
-            'Powers 9:16 cinematic video reels and high-fidelity slide graphics.',
-          ]}
-          testing={testingHf}
-          onTest={() => handleTestProvider('higgsfield')}
-          testResult={testResultHf}
-          disconnecting={disconnectingProvider === 'higgsfield'}
-          onDisconnect={() => handleDisconnect('higgsfield')}
-        />
-
-        {/* Composio & Google Gemini */}
-        <ProviderCard
-          id="composio"
-          name="Composio (Gemini & Veo)"
-          tagline="Gemini Flash, Flash Image & Google Veo"
-          badgeLabel="Composio API Key"
-          connected={composioConnected}
-          apiKeyInput={composioKey}
-          onApiKeyChange={setComposioKey}
-          apiKeyPlaceholder="comp_api_..."
-          capabilities={['Gemini 2.5 Flash', 'Gemini Flash Image', 'Google Veo Video']}
-          helpUrl="https://app.composio.dev/settings"
-          helpUrlLabel="app.composio.dev/settings"
-          helpSteps={[
-            'Log in to your Composio dashboard at app.composio.dev.',
-            'Go to Settings > API Keys and copy your Project API key.',
-            'Or click the button below to authorize via Composio OAuth.',
-            'Enables Gemini 2.5 Flash ideation, typography images, and Veo video.',
-          ]}
-          oauthAction={
-            <a
-              href="https://app.composio.dev/settings"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 border border-border bg-card text-foreground hover:bg-accent font-mono text-[10px] font-bold uppercase transition-colors"
-            >
-              <span>Connect via Composio OAuth / Dashboard</span>
-              <ExternalLink className="h-3 w-3" />
-            </a>
+          isOpen={openProvider === 'higgsfield'}
+          onToggle={() =>
+            setOpenProvider(openProvider === 'higgsfield' ? null : 'higgsfield')
           }
-          testing={testingComposio}
+          maskedKey={hfMaskedKey}
+          keyInput={hfKey}
+          onKeyInputChange={setHfKey}
+          keyLabel="Higgsfield credentials or key"
+          keyPlaceholder="hf_credentials_..."
+          docsUrl="https://cloud.higgsfield.ai"
+          docsUrlLabel="cloud.higgsfield.ai"
+          steps={[
+            'Log in to the Higgsfield console at cloud.higgsfield.ai.',
+            'Open Developer, then API credentials.',
+            'Generate a new secret key and paste it above.',
+            'It powers 9:16 cinematic reels and high-fidelity slide graphics.',
+          ]}
+          onTest={() => handleTestProvider('higgsfield')}
+          testing={testingProvider === 'higgsfield'}
+          testResult={testResultHf}
+          onSaveKey={() => handleSaveKey('higgsfield')}
+          savingKey={savingKeyProvider === 'higgsfield'}
+          onDisconnect={() => handleDisconnect('higgsfield')}
+          disconnecting={disconnectingProvider === 'higgsfield'}
+        />
+
+        {/* Composio (Gemini and Veo) */}
+        <ProviderRow
+          id="composio"
+          name="Composio (Gemini and Veo)"
+          desc="Gemini Flash, Flash Image and Google Veo"
+          tags={['Gemini 2.5 Flash', 'Gemini Flash Image', 'Google Veo video']}
+          connected={composioConnected}
+          isOpen={openProvider === 'composio'}
+          onToggle={() =>
+            setOpenProvider(openProvider === 'composio' ? null : 'composio')
+          }
+          maskedKey={composioMaskedKey}
+          keyInput={composioKey}
+          onKeyInputChange={setComposioKey}
+          keyLabel="Composio API key"
+          keyPlaceholder="comp_api_..."
+          docsUrl="https://app.composio.dev/settings"
+          docsUrlLabel="app.composio.dev/settings"
+          steps={[
+            'Log in to your Composio dashboard at app.composio.dev.',
+            'Go to Settings, then API keys, and copy your project key.',
+            'Or use the button below to authorize with Composio OAuth.',
+            'It enables Gemini 2.5 Flash ideation, typography images and Veo video.',
+          ]}
           onTest={() => handleTestProvider('composio')}
+          testing={testingProvider === 'composio'}
           testResult={testResultComposio}
-          disconnecting={disconnectingProvider === 'composio'}
+          onSaveKey={() => handleSaveKey('composio')}
+          savingKey={savingKeyProvider === 'composio'}
           onDisconnect={() => handleDisconnect('composio')}
+          disconnecting={disconnectingProvider === 'composio'}
         />
       </div>
 
-      {/* Task Routing Matrix ("Set which one to use for what exactly") */}
-      <Card className="rounded-none border border-border bg-card">
-        <CardHeader className="pb-3 border-b border-border">
-          <div className="flex items-center gap-2">
-            <Sliders className="h-5 w-5 text-primary" />
-            <CardTitle className="text-lg font-bold font-display">
-              AI Task Routing Matrix
-            </CardTitle>
-          </div>
-          <CardDescription className="text-xs font-mono">
-            Specify exactly which connected engine to use for each generation task in Regardless.
-          </CardDescription>
-        </CardHeader>
-
-        <CardContent className="space-y-6 pt-5">
-          {/* 1. Reel / Video Creation */}
-          <div className="space-y-3">
-            <div className="flex items-center gap-2">
-              <Video className="h-4 w-4 text-amber-500" />
-              <Label className="text-xs font-mono font-bold uppercase tracking-wider">
-                1. Reel Creation & Video Engine
-              </Label>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-3">
-              <RoutingOption
-                label="Higgsfield AI"
-                tag="Cinematic"
-                desc="Seedance 2.5 text-to-video. Cinema-grade photoreal 9:16 motion visuals."
-                selected={reelProvider === 'higgsfield'}
-                onClick={() => setReelProvider('higgsfield')}
-              />
-              <RoutingOption
-                label="Composio Google Veo"
-                tag="Veo Engine"
-                desc="Google Veo cinematic video generation via Composio GEMINI_GENERATE_VIDEOS."
-                selected={reelProvider === 'composio_gemini'}
-                onClick={() => setReelProvider('composio_gemini')}
-              />
-              <RoutingOption
-                label="Local Motion Canvas"
-                tag="Instant SVG"
-                desc="High-performance programmatic animated canvas. Zero latency."
-                selected={reelProvider === 'local_motion'}
-                onClick={() => setReelProvider('local_motion')}
-              />
-            </div>
-          </div>
-
-          {/* 2. Slide Images */}
-          <div className="space-y-3">
-            <div className="flex items-center gap-2">
-              <ImageIcon className="h-4 w-4 text-indigo-500" />
-              <Label className="text-xs font-mono font-bold uppercase tracking-wider">
-                2. Images for Carousel Slides
-              </Label>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-3">
-              <RoutingOption
-                label="Composio Google Gemini"
-                tag="Gemini Image"
-                desc="Gemini 2.5 Flash Image. Visual compositions tailored for tech slides."
-                selected={slideProvider === 'composio_gemini'}
-                onClick={() => setSlideProvider('composio_gemini')}
-              />
-              <RoutingOption
-                label="Higgsfield AI"
-                tag="Soul Text2Image"
-                desc="Soul Text2Image generation. Hyper-detailed editorial social graphics."
-                selected={slideProvider === 'higgsfield'}
-                onClick={() => setSlideProvider('higgsfield')}
-              />
-              <RoutingOption
-                label="Typography OG Engine"
-                tag="Programmatic"
-                desc="High-contrast branded typography cards with sharp editorial aesthetics."
-                selected={slideProvider === 'og_typography'}
-                onClick={() => setSlideProvider('og_typography')}
-              />
-            </div>
-          </div>
-
-          {/* 3. Text & Copy Generation */}
-          <div className="space-y-3">
-            <div className="flex items-center gap-2">
-              <Key className="h-4 w-4 text-emerald-500" />
-              <Label className="text-xs font-mono font-bold uppercase tracking-wider">
-                3. Text, Post Copy & Ideation Chat
-              </Label>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-3">
-              <RoutingOption
-                label="Ollama Cloud"
-                tag="Gemma 4 (31B)"
-                desc="Google Gemma 4 31B parameter model via Ollama Cloud API Key."
-                selected={textProvider === 'ollama'}
-                onClick={() => setTextProvider('ollama')}
-              />
-              <RoutingOption
-                label="Composio Google Gemini"
-                tag="Gemini 2.5 Flash"
-                desc="Advanced multimodal reasoning and long-context drafting via Composio."
-                selected={textProvider === 'composio_gemini'}
-                onClick={() => setTextProvider('composio_gemini')}
-              />
-              <RoutingOption
-                label="Smart Hybrid Auto"
-                tag="Auto Fallback"
-                desc="Intelligently tries primary engine and automatically falls back if unreachable."
-                selected={textProvider === 'auto'}
-                onClick={() => setTextProvider('auto')}
-              />
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Save Button & Actions */}
-      <div className="flex items-center justify-between pt-2">
-        <div className="text-xs font-mono text-muted-foreground flex items-center gap-2">
-          {saveSuccess && (
-            <span className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 font-bold">
-              <Check className="h-4 w-4" /> AI configuration & routing saved!
-            </span>
-          )}
+      {/* 3. Task routing section */}
+      <div className="mt-10 space-y-7">
+        <div>
+          <h2 className="text-2xl font-extrabold tracking-tight font-sans text-foreground leading-tight">
+            Task routing
+          </h2>
+          <p className="text-sm text-[var(--dim)] mt-0.5 font-sans">
+            Choose one engine for each generation task. Engines that need a key stay locked until you connect them.
+          </p>
         </div>
 
-        <Button
-          type="button"
-          onClick={handleSave}
-          disabled={saving}
-          className="rounded-none font-mono uppercase text-xs font-bold px-6 py-2 shadow-[2px_2px_0_0_#000]"
-        >
-          {saving ? (
-            <span className="flex items-center gap-1.5">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" /> SAVING...
+        {/* Group 1: Reels and video engine */}
+        <div className="space-y-3">
+          <h3 className="text-base font-extrabold font-sans text-foreground flex items-center gap-2.5">
+            <span className="text-primary">
+              <Video className="h-5 w-5" />
             </span>
-          ) : (
-            <span className="flex items-center gap-1.5">
-              <Save className="h-3.5 w-3.5" /> SAVE CONFIGURATION & ROUTING
+            <span>Reels and video engine</span>
+          </h3>
+          <div
+            className="grid grid-cols-1 md:grid-cols-3 gap-4"
+            role="radiogroup"
+            aria-label="Reels and video engine"
+          >
+            <RoutingOption
+              id="v1"
+              name="Higgsfield AI"
+              tag="Cinematic"
+              desc="Seedance 2.5 text-to-video. Cinema-grade photoreal 9:16 motion visuals."
+              isReady={hfConnected}
+              isSelected={reelProvider === 'higgsfield'}
+              isLocked={!hfConnected}
+              onSelect={() => {
+                setReelProvider('higgsfield');
+                checkDirty('higgsfield', slideProvider, textProvider, ollamaBaseUrl, ollamaModel);
+              }}
+              onLockedClick={() => handleLockedOptionClick('higgsfield', 'Higgsfield AI')}
+            />
+
+            <RoutingOption
+              id="v2"
+              name="Composio Google Veo"
+              tag="Veo engine"
+              desc="Google Veo cinematic video generation via Composio."
+              isReady={composioConnected}
+              isSelected={reelProvider === 'composio_gemini'}
+              isLocked={!composioConnected}
+              onSelect={() => {
+                setReelProvider('composio_gemini');
+                checkDirty('composio_gemini', slideProvider, textProvider, ollamaBaseUrl, ollamaModel);
+              }}
+              onLockedClick={() =>
+                handleLockedOptionClick('composio', 'Composio (Gemini and Veo)')
+              }
+            />
+
+            <RoutingOption
+              id="v3"
+              name="Local Motion Canvas"
+              tag="Instant SVG"
+              desc="High-performance programmatic animated canvas. Zero latency."
+              isReady={true}
+              isSelected={reelProvider === 'local_motion'}
+              isLocked={false}
+              onSelect={() => {
+                setReelProvider('local_motion');
+                checkDirty('local_motion', slideProvider, textProvider, ollamaBaseUrl, ollamaModel);
+              }}
+              onLockedClick={() => {}}
+            />
+          </div>
+        </div>
+
+        {/* Group 2: Images for carousel slides */}
+        <div className="space-y-3">
+          <h3 className="text-base font-extrabold font-sans text-foreground flex items-center gap-2.5">
+            <span className="text-primary">
+              <ImageIcon className="h-5 w-5" />
             </span>
-          )}
-        </Button>
+            <span>Images for carousel slides</span>
+          </h3>
+          <div
+            className="grid grid-cols-1 md:grid-cols-3 gap-4"
+            role="radiogroup"
+            aria-label="Images for carousel slides"
+          >
+            <RoutingOption
+              id="i1"
+              name="Composio Google Gemini"
+              tag="Gemini image"
+              desc="Gemini 2.5 Flash Image. Visual compositions tailored for tech slides."
+              isReady={composioConnected}
+              isSelected={slideProvider === 'composio_gemini'}
+              isLocked={!composioConnected}
+              onSelect={() => {
+                setSlideProvider('composio_gemini');
+                checkDirty(reelProvider, 'composio_gemini', textProvider, ollamaBaseUrl, ollamaModel);
+              }}
+              onLockedClick={() =>
+                handleLockedOptionClick('composio', 'Composio (Gemini and Veo)')
+              }
+            />
+
+            <RoutingOption
+              id="i2"
+              name="Higgsfield AI"
+              tag="Soul Text2Image"
+              desc="Soul Text2Image generation. Hyper-detailed editorial social graphics."
+              isReady={hfConnected}
+              isSelected={slideProvider === 'higgsfield'}
+              isLocked={!hfConnected}
+              onSelect={() => {
+                setSlideProvider('higgsfield');
+                checkDirty(reelProvider, 'higgsfield', textProvider, ollamaBaseUrl, ollamaModel);
+              }}
+              onLockedClick={() => handleLockedOptionClick('higgsfield', 'Higgsfield AI')}
+            />
+
+            <RoutingOption
+              id="i3"
+              name="Typography OG Engine"
+              tag="Programmatic"
+              desc="High-contrast branded typography cards with sharp editorial aesthetics."
+              isReady={true}
+              isSelected={slideProvider === 'og_typography'}
+              isLocked={false}
+              onSelect={() => {
+                setSlideProvider('og_typography');
+                checkDirty(reelProvider, 'og_typography', textProvider, ollamaBaseUrl, ollamaModel);
+              }}
+              onLockedClick={() => {}}
+            />
+          </div>
+        </div>
+
+        {/* Group 3: Text, post copy and ideation chat */}
+        <div className="space-y-3">
+          <h3 className="text-base font-extrabold font-sans text-foreground flex items-center gap-2.5">
+            <span className="text-primary">
+              <MessageSquare className="h-5 w-5" />
+            </span>
+            <span>Text, post copy and ideation chat</span>
+          </h3>
+          <div
+            className="grid grid-cols-1 md:grid-cols-3 gap-4"
+            role="radiogroup"
+            aria-label="Text, post copy and ideation chat"
+          >
+            <RoutingOption
+              id="t1"
+              name="Ollama Cloud"
+              tag="Gemma 4 (31B)"
+              desc="Google Gemma 4 31B parameter model via Ollama Cloud API key."
+              isReady={ollamaConnected}
+              isSelected={textProvider === 'ollama'}
+              isLocked={!ollamaConnected}
+              onSelect={() => {
+                setTextProvider('ollama');
+                checkDirty(reelProvider, slideProvider, 'ollama', ollamaBaseUrl, ollamaModel);
+              }}
+              onLockedClick={() => handleLockedOptionClick('ollama', 'Ollama Cloud')}
+            />
+
+            <RoutingOption
+              id="t2"
+              name="Composio Google Gemini"
+              tag="Gemini 2.5 Flash"
+              desc="Advanced multimodal reasoning and long-context drafting via Composio."
+              isReady={composioConnected}
+              isSelected={textProvider === 'composio_gemini'}
+              isLocked={!composioConnected}
+              onSelect={() => {
+                setTextProvider('composio_gemini');
+                checkDirty(reelProvider, slideProvider, 'composio_gemini', ollamaBaseUrl, ollamaModel);
+              }}
+              onLockedClick={() =>
+                handleLockedOptionClick('composio', 'Composio (Gemini and Veo)')
+              }
+            />
+
+            <RoutingOption
+              id="t3"
+              name="Smart Hybrid Auto"
+              tag="Auto fallback"
+              desc="Tries the primary engine and falls back automatically if it is unreachable."
+              isReady={true}
+              isSelected={textProvider === 'auto'}
+              isLocked={false}
+              onSelect={() => {
+                setTextProvider('auto');
+                checkDirty(reelProvider, slideProvider, 'auto', ollamaBaseUrl, ollamaModel);
+              }}
+              onLockedClick={() => {}}
+            />
+          </div>
+        </div>
       </div>
 
-      {/* Security notice */}
-      <div className="p-4 border border-border bg-card rounded-none space-y-2">
-        <div className="flex items-center gap-2 text-xs font-mono font-bold uppercase tracking-wider">
-          <Shield className="h-4 w-4 text-primary" />
-          <span>Security & API Protection</span>
+      {/* 4. Security note box */}
+      <div className="border-2 border-border bg-card p-3.5 sm:p-4 flex gap-3.5 mt-2">
+        <span className="text-primary shrink-0">
+          <Shield className="h-5 w-5 stroke-[2.2]" />
+        </span>
+        <div className="text-sm font-sans space-y-1">
+          <b className="font-bold text-foreground">Security and API protection</b>
+          <ul className="list-disc pl-4.5 text-[var(--dim)] space-y-1">
+            <li>API keys and credentials are encrypted at rest and never shared or logged.</li>
+            <li>Each generation request uses the engine you chose for that task.</li>
+            <li>You can change, test or revoke any connection from this page.</li>
+          </ul>
         </div>
-        <p className="text-xs font-mono text-muted-foreground leading-relaxed">
-          • API keys and credentials are encrypted at rest and never shared or logged.
-          <br />
-          • Each generation request uses the exact provider selected in the Task Routing Matrix.
-          <br />
-          • You can change, test, or revoke your connections anytime from this panel.
-        </p>
       </div>
+
+      {/* 5. Sticky Save Bar for Routing & Configuration */}
+      <SaveBar
+        isDirty={isDirty}
+        saving={savingRouting}
+        onDiscard={handleDiscard}
+        onSave={handleSaveRoutingAndConfig}
+      />
     </div>
   );
 }

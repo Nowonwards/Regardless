@@ -152,7 +152,7 @@ function ChatPageContent() {
       className={cn(
         'w-full flex flex-col text-foreground bg-background',
         activeTab === 'chat'
-          ? 'h-full flex-1 min-h-0 overflow-hidden'
+          ? 'h-full flex-1 min-h-0 overflow-visible'
           : 'min-h-full space-y-6 pb-12'
       )}
     >
