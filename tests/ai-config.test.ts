@@ -1,3 +1,18 @@
+jest.mock('@/lib/prisma', () => ({
+  prisma: {
+    user: {
+      findUnique: jest.fn().mockResolvedValue(null),
+      findFirst: jest.fn().mockResolvedValue(null),
+      create: jest.fn().mockResolvedValue({ id: 'mock-user-id' }),
+    },
+    userAiSetting: {
+      findUnique: jest.fn().mockResolvedValue(null),
+      update: jest.fn().mockResolvedValue({}),
+      upsert: jest.fn().mockResolvedValue({}),
+    },
+  },
+}));
+
 import { maskApiKey, getResolvedAiCredentials } from '@/lib/ai-config';
 
 describe('AI Configuration & Task Routing', () => {
