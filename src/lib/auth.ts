@@ -161,8 +161,9 @@ export async function getAuthUser(): Promise<AuthUser | null> {
             });
           }
         }
-      } catch (dbErr) {
-        console.error('[getAuthUser] Database error looking up/creating user:', dbErr);
+      } catch (dbErr: any) {
+        const msg = dbErr?.message?.split('\n')?.[0] || 'Database error';
+        console.warn(`[getAuthUser] Notice: Could not sync user with database (${msg}). Proceeding with session user.`);
       }
 
       if (user) {
