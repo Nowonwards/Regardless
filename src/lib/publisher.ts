@@ -49,22 +49,40 @@ export abstract class BasePublisher implements PlatformPublisher {
   } {
     const appUrl = getAppUrl();
     const totalSlides = content.slides.length;
-    const mediaUrls = content.slides.map((s, idx) => {
-      let url = s.imageUrl;
-      if (!url) {
-        url = buildSlideOgImageUrl({
-          headline: s.headline || s.text || `Slide ${idx + 1}`,
-          take: s.body || '',
-          slideNumber: idx + 1,
-          totalSlides,
-          handle: '@regardless.ai',
-        });
-      }
-      if (url.startsWith('http://') || url.startsWith('https://')) {
+
+    const toAbsoluteUrl = (url: string): string => {
+      if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:')) {
         return url;
       }
       return `${appUrl}${url.startsWith('/') ? '' : '/'}${url}`;
-    });
+    };
+
+    let mediaUrls: string[];
+    let mediaType: 'image' | 'video' | 'carousel';
+
+    if (content.format === 'video' && content.reel?.videoUrl) {
+      mediaUrls = [toAbsoluteUrl(content.reel.videoUrl)];
+      mediaType = 'video';
+    } else {
+      mediaUrls = content.slides.map((s, idx) => {
+        const url =
+          s.imageUrl ||
+          buildSlideOgImageUrl({
+            headline: s.headline || s.text || `Slide ${idx + 1}`,
+            take: s.body || '',
+            slideNumber: idx + 1,
+            totalSlides,
+            handle: '@regardless.ai',
+          });
+        return toAbsoluteUrl(url);
+      });
+      mediaType =
+        content.format === 'carousel' || totalSlides > 1
+          ? 'carousel'
+          : content.format === 'video'
+            ? 'video'
+            : 'image';
+    }
 
     const altTexts = content.slides
       .filter((s) => s.altText || s.text)
@@ -74,7 +92,7 @@ export abstract class BasePublisher implements PlatformPublisher {
     return {
       caption: content.caption,
       mediaUrls,
-      mediaType: content.format === 'carousel' || totalSlides > 1 ? 'carousel' : content.format === 'video' ? 'video' : 'image',
+      mediaType,
       hashtags: content.hashtags,
       altText: altTexts,
     };

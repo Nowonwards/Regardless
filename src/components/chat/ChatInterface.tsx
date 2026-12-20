@@ -16,12 +16,26 @@ import {
   Shuffle,
   Square,
   RefreshCw,
+  Layers,
+  Image as ImageIcon,
+  Film,
 } from 'lucide-react';
 import { Toggle } from '@/components/ui/toggle-switch';
-import { Platform, IdeaContent } from '@/types';
+import { Platform, IdeaContent, PostFormat } from '@/types';
+import {
+  extractStyleOverridesFromPrompt,
+  parseCreativeDirection,
+  userRequestedVideoOrReel,
+} from '@/lib/creative-direction';
 import { cn } from '@/lib/utils';
 import { ChatSessionSummary } from '@/app/(dashboard)/chat/page';
-import { SuggestionItem, selectCuratedSuggestions } from '@/lib/chat/suggestion-pool';
+import { selectCuratedSuggestions } from '@/lib/chat/suggestion-pool';
+import {
+  CachedSuggestion,
+  buildSuggestionsCacheKey,
+  getCachedSuggestions,
+  setCachedSuggestions,
+} from '@/lib/chat/suggestions-cache';
 import { ThinkingBlock } from './ThinkingBlock';
 import { useChatStream, PipelineStep } from './use-chat-stream';
 
@@ -71,10 +85,41 @@ interface ChatInterfaceProps {
   injectedIdeas?: IdeaContent[];
 }
 
-function extractIdeasFromContent(text: string, defaultPlatform: Platform = 'INSTAGRAM'): IdeaContent[] {
+type SelectableIdeaFormat = 'carousel' | 'single-image' | 'video';
+
+const IDEA_FORMAT_OPTIONS: Array<{ value: SelectableIdeaFormat; label: string }> = [
+  { value: 'carousel', label: 'Carousel' },
+  { value: 'single-image', label: 'Image' },
+  { value: 'video', label: 'Reel' },
+];
+
+function normalizeIdeaFormat(fmt?: string | null): SelectableIdeaFormat {
+  const lower = String(fmt || '').trim().toLowerCase();
+  if (lower.includes('reel') || lower.includes('video') || lower.includes('short')) {
+    return 'video';
+  }
+  if (
+    lower === 'single-image' ||
+    lower === 'single_image' ||
+    lower === 'image' ||
+    lower === 'pin' ||
+    lower === 'poster'
+  ) {
+    return 'single-image';
+  }
+  return 'carousel';
+}
+
+function extractIdeasFromContent(
+  text: string,
+  defaultPlatform: Platform = 'INSTAGRAM',
+  userPromptText?: string
+): IdeaContent[] {
   if (!text) return [];
   const ideas: IdeaContent[] = [];
   const seenTitles = new Set<string>();
+  const detectedOverride = extractStyleOverridesFromPrompt(userPromptText);
+  const enforceNonVideoGuard = Boolean(userPromptText && !userRequestedVideoOrReel(userPromptText));
 
   const jsonBlockRegex = /```(?:json)?\s*([\s\S]*?)\s*```/g;
   let match;
@@ -91,6 +136,18 @@ function extractIdeasFromContent(text: string, defaultPlatform: Platform = 'INST
             if (seenTitles.has(normalizedTitle)) continue;
             seenTitles.add(normalizedTitle);
 
+            const creativeDirection =
+              item.creativeDirection || detectedOverride
+                ? parseCreativeDirection(item.creativeDirection, detectedOverride)
+                : undefined;
+
+            const rawFormat = String(item.suggestedFormat || 'carousel').trim().toLowerCase();
+            let resolvedFormat: PostFormat =
+              rawFormat === 'pin' ? 'pin' : normalizeIdeaFormat(rawFormat);
+            if (enforceNonVideoGuard && normalizeIdeaFormat(rawFormat) === 'video') {
+              resolvedFormat = 'carousel';
+            }
+
             ideas.push({
               id: item.id || `idea-${crypto.randomUUID().slice(0, 8)}`,
               title,
@@ -99,9 +156,11 @@ function extractIdeasFromContent(text: string, defaultPlatform: Platform = 'INST
               hook: item.hook || title,
               angle: item.angle || '',
               keyPoints: Array.isArray(item.keyPoints) ? item.keyPoints : [],
-              suggestedFormat: item.suggestedFormat || 'carousel',
-              hashtags: Array.isArray(item.hashtags) ? item.hashtags : ['#tech'],
+              suggestedFormat: resolvedFormat,
+              hashtags: Array.isArray(item.hashtags) ? item.hashtags : ['#insights'],
               cta: item.cta,
+              targetAudience: item.targetAudience ? String(item.targetAudience) : undefined,
+              creativeDirection,
             });
           }
         }
@@ -200,16 +259,29 @@ export function ChatInterface({
   const [activeSearchSources, setActiveSearchSources] = useState<TavilySource[]>([]);
   const [activeSearchQuery, setActiveSearchQuery] = useState<string>('');
 
-  // Suggestions state
-  const [suggestions, setSuggestions] = useState<SuggestionItem[]>([]);
-  const [isLoadingSuggestions, setIsLoadingSuggestions] = useState<boolean>(true);
+  // Suggestions state (initialized from 30-minute in-memory cache when available)
+  const initialPlatformsKey = (
+    effectiveConnected.length > 0 ? effectiveConnected : ['INSTAGRAM']
+  ).join(',');
+  const initialSuggestionsKey = buildSuggestionsCacheKey('client', true, initialPlatformsKey);
+  const [suggestions, setSuggestions] = useState<CachedSuggestion[]>(
+    () => getCachedSuggestions(initialSuggestionsKey) || []
+  );
+  const [isLoadingSuggestions, setIsLoadingSuggestions] = useState<boolean>(
+    () => !getCachedSuggestions(initialSuggestionsKey)
+  );
 
   // Stream Hook for typed thinking and step events
   const streamHook = useChatStream();
   const lastUserPromptRef = useRef<string>('');
+  const activeStreamSessionIdRef = useRef<string | null>(null);
+  const isGeneratingRef = useRef<boolean>(false);
 
   // Selected ideas for drafting
   const [selectedIdeaIds, setSelectedIdeaIds] = useState<Set<string>>(new Set());
+  const [ideaFormatOverrides, setIdeaFormatOverrides] = useState<
+    Record<string, SelectableIdeaFormat>
+  >({});
   const [isDraftingBatch, setIsDraftingBatch] = useState(false);
   const [draftProgress, setDraftProgress] = useState<{
     isDrafting: boolean;
@@ -224,9 +296,24 @@ export function ChatInterface({
   });
   const [usedIdeas, setUsedIdeas] = useState<UsedIdeaInfo[]>([]);
 
-  // Fetch dynamic suggestions from API on mount, with 2.5s fallback to pool
+  // Fetch dynamic suggestions from API on mount (with 30-minute in-memory cache + 2.5s fallback)
   const fetchSuggestions = useCallback(
     async (currentExclude: string[] = []) => {
+      const cacheKey = buildSuggestionsCacheKey(
+        'client',
+        searchNews,
+        selectedPlatforms.join(',')
+      );
+
+      if (currentExclude.length === 0) {
+        const cached = getCachedSuggestions(cacheKey);
+        if (cached && cached.length === 4) {
+          setSuggestions(cached);
+          setIsLoadingSuggestions(false);
+          return;
+        }
+      }
+
       setIsLoadingSuggestions(true);
       let resolved = false;
 
@@ -256,15 +343,9 @@ export function ChatInterface({
           if (!resolved && Array.isArray(data.suggestions) && data.suggestions.length === 4) {
             resolved = true;
             clearTimeout(timer);
+            setCachedSuggestions(cacheKey, data.suggestions);
             setSuggestions(data.suggestions);
             setIsLoadingSuggestions(false);
-
-            try {
-              const titles = data.suggestions.map((s: any) => s.title);
-              sessionStorage.setItem('regardless:lastSuggestions', JSON.stringify(titles));
-            } catch {
-              // Ignore sessionStorage error
-            }
             return;
           }
         }
@@ -284,18 +365,19 @@ export function ChatInterface({
   );
 
   useEffect(() => {
-    let exclude: string[] = [];
-    try {
-      const stored = sessionStorage.getItem('regardless:lastSuggestions');
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed)) {
-          exclude = parsed.filter((t) => typeof t === 'string');
-        }
-      }
-    } catch {}
+    const cacheKey = buildSuggestionsCacheKey(
+      'client',
+      searchNews,
+      selectedPlatforms.join(',')
+    );
+    const cached = getCachedSuggestions(cacheKey);
+    if (cached && cached.length === 4) {
+      setSuggestions(cached);
+      setIsLoadingSuggestions(false);
+      return;
+    }
 
-    fetchSuggestions(exclude);
+    fetchSuggestions([]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []); // Only on mount
 
@@ -342,10 +424,19 @@ export function ChatInterface({
 
   // Load session messages from DB
   useEffect(() => {
+    if (
+      isGeneratingRef.current ||
+      (sessionId && sessionId !== 'new' && sessionId === activeStreamSessionIdRef.current)
+    ) {
+      return;
+    }
+
+    activeStreamSessionIdRef.current = null;
     setStreamingContent('');
     setActiveSearchSources([]);
     setActiveSearchQuery('');
     setSelectedIdeaIds(new Set());
+    setIdeaFormatOverrides({});
 
     if (!sessionId || sessionId === 'new') {
       setUsedIdeas([]);
@@ -378,9 +469,14 @@ export function ChatInterface({
                 searchSources: meta.searchSources || [],
                 searchQuery: meta.searchQuery,
                 searchAnswer: meta.searchAnswer,
+                errorMessage: meta.error ? String(meta.errorMessage || m.content) : undefined,
                 createdAt: m.createdAt,
               };
             });
+            const lastUserMsg = [...mapped].reverse().find((m) => m.role === 'user');
+            if (lastUserMsg) {
+              lastUserPromptRef.current = lastUserMsg.content;
+            }
             setMessages(mapped);
             return;
           }
@@ -440,26 +536,34 @@ export function ChatInterface({
     });
   };
 
-  const handleSendMessage = async (customPrompt?: string) => {
+  const handleSendMessage = async (
+    customPrompt?: string,
+    options?: { isRetry?: boolean }
+  ) => {
     const textToSend = (customPrompt || inputMessage).trim();
     if (!textToSend || isGenerating) return;
 
+    const isRetry = Boolean(options?.isRetry);
     lastUserPromptRef.current = textToSend;
-    setInputMessage('');
+    if (!isRetry) {
+      setInputMessage('');
+    }
 
-    const userMessage: ChatMessageItem = {
-      id: `user-${Date.now()}`,
-      role: 'user',
-      content: textToSend,
-      createdAt: new Date(),
-    };
-
-    setMessages((prev) => [...prev, userMessage]);
+    isGeneratingRef.current = true;
+    if (!isRetry) {
+      const userMessage: ChatMessageItem = {
+        id: `user-${Date.now()}`,
+        role: 'user',
+        content: textToSend,
+        createdAt: new Date(),
+      };
+      setMessages((prev) => [...prev, userMessage]);
+    }
     setIsGenerating(true);
     setStreamingContent('');
     setActiveSearchSources([]);
     setActiveSearchQuery('');
-    streamHook.resetStream();
+    streamHook.startStream();
 
     const abortController = new AbortController();
     streamHook.abortControllerRef.current = abortController;
@@ -479,6 +583,7 @@ export function ChatInterface({
           platforms: selectedPlatforms,
           dateRange,
           searchNews,
+          isRetry,
         }),
         signal: abortController.signal,
       });
@@ -518,8 +623,11 @@ export function ChatInterface({
             try {
               const data = JSON.parse(line.slice(5).trim());
               if (data.type === 'session_info') {
-                if (data.sessionId && onSessionUpdate) {
-                  onSessionUpdate(data.title || 'Chat', data.sessionId);
+                if (data.sessionId) {
+                  activeStreamSessionIdRef.current = data.sessionId;
+                  if (onSessionUpdate) {
+                    onSessionUpdate(data.title || 'Chat', data.sessionId);
+                  }
                 }
               } else if (data.type === 'search_result') {
                 latestSources = data.sources || [];
@@ -534,8 +642,11 @@ export function ChatInterface({
                 if (data.sources && latestSources.length === 0) {
                   latestSources = data.sources;
                 }
-                if (data.sessionId && onSessionUpdate) {
-                  onSessionUpdate(data.title || 'Chat', data.sessionId);
+                if (data.sessionId) {
+                  activeStreamSessionIdRef.current = data.sessionId;
+                  if (onSessionUpdate) {
+                    onSessionUpdate(data.title || 'Chat', data.sessionId);
+                  }
                 }
               } else if (data.error || data.type === 'error') {
                 streamError = data.message || data.error;
@@ -553,7 +664,11 @@ export function ChatInterface({
 
       streamHook.flushBatchedDeltas();
 
-      const extractedIdeas = extractIdeasFromContent(fullContent);
+      const extractedIdeas = extractIdeasFromContent(
+        fullContent,
+        selectedPlatforms[0] || 'INSTAGRAM',
+        lastUserPromptRef.current
+      );
       const cleaned = cleanAssistantContent(fullContent);
 
       const assistantMessage: ChatMessageItem = {
@@ -582,7 +697,11 @@ export function ChatInterface({
       if (err?.name === 'AbortError' || abortController.signal.aborted) {
         // User clicked Stop
         const partial = cleanAssistantContent(fullContent);
-        const extracted = extractIdeasFromContent(fullContent);
+        const extracted = extractIdeasFromContent(
+          fullContent,
+          selectedPlatforms[0] || 'INSTAGRAM',
+          lastUserPromptRef.current
+        );
         const stoppedMessage: ChatMessageItem = {
           id: `assistant-${Date.now()}`,
           role: 'assistant',
@@ -599,6 +718,9 @@ export function ChatInterface({
           createdAt: new Date(),
         };
         setMessages((prev) => [...prev, stoppedMessage]);
+        if (activeStreamSessionIdRef.current && onSessionUpdate) {
+          onSessionUpdate('', activeStreamSessionIdRef.current);
+        }
         return;
       }
 
@@ -608,10 +730,12 @@ export function ChatInterface({
         errMsg.toLowerCase().includes('provider') ||
         errMsg.toLowerCase().includes('api key') ||
         errMsg.toLowerCase().includes('ollama') ||
-        errMsg.toLowerCase().includes('composio');
+        errMsg.toLowerCase().includes('composio') ||
+        errMsg.toLowerCase().includes('credit') ||
+        errMsg.toLowerCase().includes('unauthorized');
 
       const formattedContent = isAiProvider
-        ? `⚠️ **AI Provider Notice:**\n\n${errMsg}\n\nPlease visit [Settings > AI Providers](/settings?tab=ai) to connect or update your API key.`
+        ? errMsg
         : `Sorry, I encountered an error while processing that request: ${errMsg}`;
 
       setMessages((prev) => [
@@ -627,7 +751,11 @@ export function ChatInterface({
           createdAt: new Date(),
         },
       ]);
+      if (activeStreamSessionIdRef.current && onSessionUpdate) {
+        onSessionUpdate('', activeStreamSessionIdRef.current);
+      }
     } finally {
+      isGeneratingRef.current = false;
       setIsGenerating(false);
       setStreamingContent('');
       setActiveSearchSources([]);
@@ -642,19 +770,43 @@ export function ChatInterface({
   };
 
   const handleRetry = (errorMsgId?: string) => {
+    let promptToRetry = '';
     if (errorMsgId) {
+      const errIdx = messages.findIndex((m) => m.id === errorMsgId);
+      if (errIdx > 0) {
+        for (let i = errIdx - 1; i >= 0; i -= 1) {
+          if (messages[i].role === 'user' && messages[i].content.trim()) {
+            promptToRetry = messages[i].content.trim();
+            break;
+          }
+        }
+      }
       setMessages((prev) => prev.filter((m) => m.id !== errorMsgId));
     }
-    const promptToRetry = lastUserPromptRef.current;
+    if (!promptToRetry) {
+      promptToRetry = lastUserPromptRef.current;
+    }
     if (promptToRetry) {
-      handleSendMessage(promptToRetry);
+      handleSendMessage(promptToRetry, { isRetry: true });
     }
   };
 
   const handleGenerateDrafts = async () => {
     const allIdeas = messages.flatMap((m) => m.ideas || []);
-    const targetIdeas = allIdeas.filter((i) => selectedIdeaIds.has(i.id));
+    const targetIdeas = allIdeas
+      .filter((i) => selectedIdeaIds.has(i.id))
+      .map((i) => ({
+        ...i,
+        suggestedFormat: (ideaFormatOverrides[i.id] || i.suggestedFormat) as PostFormat,
+      }));
     if (targetIdeas.length === 0) return;
+
+    if (targetIdeas.length > 3) {
+      const confirmed = window.confirm(
+        `You selected ${targetIdeas.length} ideas. Generating slides and reels makes paid API calls per asset—continue?`
+      );
+      if (!confirmed) return;
+    }
 
     setIsDraftingBatch(true);
     const startTime = Date.now();
@@ -720,14 +872,27 @@ export function ChatInterface({
         });
         router.push('/drafts');
       } else {
-        throw new Error('Draft creation failed');
+        const errData = await res.json().catch(() => ({}));
+        if (errData?.code === 'CLOUDINARY_REQUIRED' && typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('regardless:cloudinary-required', {
+              detail: { message: errData.error },
+            })
+          );
+        }
+        throw new Error(errData?.error || 'Draft creation failed');
       }
     } catch (err) {
       console.error('Draft generation error:', err);
+      const errMessage = err instanceof Error ? err.message : 'Failed';
       setDraftProgress((prev) => ({
         ...prev,
         isDrafting: false,
-        steps: prev.steps.map((s) => ({ ...s, status: 'error' as const, detail: 'Failed' })),
+        steps: prev.steps.map((s) => ({
+          ...s,
+          status: 'error' as const,
+          detail: errMessage,
+        })),
       }));
     } finally {
       setIsDraftingBatch(false);
@@ -786,7 +951,7 @@ export function ChatInterface({
           ref={messagesContainerRef}
           className="flex-1 min-h-0 overflow-y-auto space-y-5 pr-1 pb-4"
         >
-          {messages.length === 0 ? (
+          {messages.length === 0 && !isGenerating ? (
             /* Empty State */
             <div className="flex flex-col justify-center min-h-full py-4 max-w-2xl mx-auto">
               <h2 className="font-sans font-black text-[clamp(28px,4vw,44px)] leading-tight tracking-tight text-foreground">
@@ -917,9 +1082,36 @@ export function ChatInterface({
                         </div>
                       )}
 
-                      <div className="whitespace-pre-wrap font-sans text-sm">
-                        {message.content}
-                      </div>
+                      {!isUser && message.errorMessage ? (
+                        <div className="space-y-3">
+                          <div className="font-mono text-xs font-bold uppercase tracking-wider text-red-600 dark:text-red-400">
+                            AI Provider Notice
+                          </div>
+                          <p className="whitespace-pre-wrap font-sans text-sm text-foreground">
+                            {message.content}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            <Link
+                              href="/settings?tab=ai"
+                              className="inline-flex items-center gap-1.5 border-2 border-border bg-primary text-primary-foreground px-3 py-1.5 font-sans text-xs font-bold shadow-[2px_2px_0_0_var(--border)] hover:translate-x-[1px] hover:translate-y-[1px]"
+                            >
+                              <span>Open Settings → AI Providers</span>
+                            </Link>
+                            <button
+                              type="button"
+                              onClick={() => handleRetry(message.id)}
+                              className="inline-flex items-center gap-1.5 border-2 border-border bg-card text-foreground px-3 py-1.5 font-sans text-xs font-bold hover:bg-muted"
+                            >
+                              <RefreshCw className="h-3.5 w-3.5" />
+                              <span>Retry</span>
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="whitespace-pre-wrap font-sans text-sm">
+                          {message.content}
+                        </div>
+                      )}
 
                       {/* Assistant Ideas Selectable Cards */}
                       {message.ideas && message.ideas.length > 0 && (
@@ -994,12 +1186,92 @@ export function ChatInterface({
                                           Hook: {idea.hook}
                                         </p>
                                       )}
-                                      <div className="flex items-center gap-3 mt-1.5 text-xs text-muted-foreground font-mono">
-                                        <span>{idea.keyPoints?.length || 6} slides</span>
-                                        <span>•</span>
-                                        <span className="uppercase">{idea.platform}</span>
-                                        {isUsed && (
-                                          <span className="text-primary font-bold">• Already drafted</span>
+                                      <div className="flex flex-wrap items-center justify-between gap-2 mt-2 text-xs text-muted-foreground font-mono">
+                                        <div className="flex flex-wrap items-center gap-2">
+                                          {(() => {
+                                            const effectiveFormat =
+                                              ideaFormatOverrides[idea.id] ||
+                                              normalizeIdeaFormat(idea.suggestedFormat);
+                                            const badgeClass =
+                                              effectiveFormat === 'video'
+                                                ? 'border-primary bg-primary/10 text-primary'
+                                                : 'border-border bg-muted/60 text-foreground';
+                                            const formatLabel =
+                                              effectiveFormat === 'video'
+                                                ? 'Reel'
+                                                : effectiveFormat === 'single-image'
+                                                  ? 'Single Image'
+                                                  : 'Carousel';
+                                            const countMeta =
+                                              effectiveFormat === 'video'
+                                                ? 'Short video'
+                                                : effectiveFormat === 'single-image'
+                                                  ? '1 image'
+                                                  : `${idea.keyPoints?.length || 5} slides`;
+                                            return (
+                                              <>
+                                                <span
+                                                  className={cn(
+                                                    'inline-flex items-center gap-1 px-1.5 py-0.5 border font-bold uppercase tracking-wider text-[10px]',
+                                                    badgeClass
+                                                  )}
+                                                >
+                                                  {effectiveFormat === 'video' ? (
+                                                    <Film className="h-3 w-3" />
+                                                  ) : effectiveFormat === 'single-image' ? (
+                                                    <ImageIcon className="h-3 w-3" />
+                                                  ) : (
+                                                    <Layers className="h-3 w-3" />
+                                                  )}
+                                                  {formatLabel}
+                                                </span>
+                                                <span>{countMeta}</span>
+                                              </>
+                                            );
+                                          })()}
+                                          <span>•</span>
+                                          <span className="uppercase">{idea.platform}</span>
+                                          {isUsed && (
+                                            <span className="text-primary font-bold">• Already drafted</span>
+                                          )}
+                                        </div>
+
+                                        {!isUsed && (
+                                          <div
+                                            role="group"
+                                            aria-label={`Format for ${idea.title}`}
+                                            className="inline-flex items-center border border-border bg-background"
+                                          >
+                                            {IDEA_FORMAT_OPTIONS.map((opt) => {
+                                              const effectiveFormat =
+                                                ideaFormatOverrides[idea.id] ||
+                                                normalizeIdeaFormat(idea.suggestedFormat);
+                                              const isCurrent = effectiveFormat === opt.value;
+                                              return (
+                                                <button
+                                                  key={opt.value}
+                                                  type="button"
+                                                  aria-pressed={isCurrent}
+                                                  onClick={(e) => {
+                                                    e.preventDefault();
+                                                    e.stopPropagation();
+                                                    setIdeaFormatOverrides((prev) => ({
+                                                      ...prev,
+                                                      [idea.id]: opt.value,
+                                                    }));
+                                                  }}
+                                                  className={cn(
+                                                    'px-2 py-0.5 text-[10px] font-mono uppercase tracking-wider transition-colors cursor-pointer',
+                                                    isCurrent
+                                                      ? 'bg-foreground text-background font-bold'
+                                                      : 'bg-background text-muted-foreground hover:text-foreground'
+                                                  )}
+                                                >
+                                                  {opt.label}
+                                                </button>
+                                              );
+                                            })}
+                                          </div>
                                         )}
                                       </div>
                                     </div>
@@ -1058,7 +1330,7 @@ export function ChatInterface({
                   <div className="p-4 border-2 border-border bg-card text-foreground w-full rounded-none">
                     {/* ThinkingBlock replaces bare loading spinner */}
                     <ThinkingBlock
-                      isStreaming={streamHook.state.isStreaming}
+                      isStreaming={isGenerating || streamHook.state.isStreaming}
                       isDone={streamHook.state.isDone}
                       steps={streamHook.state.steps}
                       thinking={streamHook.state.thinking}
@@ -1373,7 +1645,7 @@ export function ChatInterface({
                 {filteredSessions.length} of {sessions.length} chats
               </span>
               <Link
-                href="/history"
+                href="/history?tab=chats"
                 className="text-[13px] font-bold underline decoration-2 underline-offset-2 text-foreground hover:text-primary transition-colors shrink-0"
               >
                 View all in History

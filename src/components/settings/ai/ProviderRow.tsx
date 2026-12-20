@@ -5,19 +5,26 @@ import {
   Cpu,
   Sparkles,
   Layers,
+  Zap,
   ChevronDown,
   Check,
   RefreshCw,
   Save,
   Loader2,
-  ExternalLink,
 } from 'lucide-react';
 import { StatusTag } from './StatusTag';
 import { KeyField } from './KeyField';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { cn } from '@/lib/utils';
 
 export interface ProviderRowProps {
-  id: 'ollama' | 'higgsfield' | 'composio';
+  id: 'gemini' | 'ollama' | 'higgsfield' | 'composio';
   name: string;
   desc: string;
   tags: string[];
@@ -38,23 +45,44 @@ export interface ProviderRowProps {
   model?: string;
   onModelChange?: (val: string) => void;
   modelOptions?: { value: string; label: string }[];
+  // Gemini specific (dynamic per-purpose model selection)
+  geminiTextModel?: string;
+  onGeminiTextModelChange?: (val: string) => void;
+  geminiDraftModel?: string;
+  onGeminiDraftModelChange?: (val: string) => void;
+  geminiImageModel?: string;
+  onGeminiImageModelChange?: (val: string) => void;
+  geminiTextModelOptions?: { value: string; label: string }[];
+  geminiImageModelOptions?: { value: string; label: string }[];
+  loadingModels?: boolean;
+  modelsMetaText?: string | null;
+  modelsError?: string | null;
+  onRefreshModels?: () => void;
   // Actions
   onTest: () => void;
   testing: boolean;
-  testResult: { success: boolean; message: string } | null;
+  testResult: { success: boolean; warning?: boolean; message: string } | null;
   onSaveKey: () => void;
   savingKey: boolean;
   onDisconnect: () => void;
   disconnecting: boolean;
-  // Composio OAuth
-  onComposioOAuth?: () => void;
 }
 
 const PROVIDER_ICONS = {
+  gemini: Zap,
   ollama: Cpu,
   higgsfield: Sparkles,
   composio: Layers,
 };
+
+function ensureSelectedOption(
+  options: { value: string; label: string }[],
+  selected?: string
+): { value: string; label: string }[] {
+  if (!selected) return options;
+  if (options.some((o) => o.value === selected)) return options;
+  return [{ value: selected, label: selected }, ...options];
+}
 
 export function ProviderRow({
   id,
@@ -77,6 +105,18 @@ export function ProviderRow({
   model,
   onModelChange,
   modelOptions = [],
+  geminiTextModel,
+  onGeminiTextModelChange,
+  geminiDraftModel,
+  onGeminiDraftModelChange,
+  geminiImageModel,
+  onGeminiImageModelChange,
+  geminiTextModelOptions = [],
+  geminiImageModelOptions = [],
+  loadingModels = false,
+  modelsMetaText,
+  modelsError,
+  onRefreshModels,
   onTest,
   testing,
   testResult,
@@ -84,7 +124,6 @@ export function ProviderRow({
   savingKey,
   onDisconnect,
   disconnecting,
-  onComposioOAuth,
 }: ProviderRowProps) {
   const IconComponent = PROVIDER_ICONS[id];
 
@@ -94,6 +133,19 @@ export function ProviderRow({
       onToggle();
     }
   };
+
+  const resolvedGeminiTextOpts = ensureSelectedOption(
+    geminiTextModelOptions,
+    geminiTextModel
+  );
+  const resolvedGeminiDraftOpts = ensureSelectedOption(
+    geminiTextModelOptions,
+    geminiDraftModel
+  );
+  const resolvedGeminiImageOpts = ensureSelectedOption(
+    geminiImageModelOptions,
+    geminiImageModel
+  );
 
   return (
     <section
@@ -187,6 +239,101 @@ export function ProviderRow({
               placeholder={keyPlaceholder}
             />
 
+            {/* Direct Gemini dynamic per-purpose models */}
+            {id === 'gemini' && (
+              <div className="mt-4 border-2 border-border bg-background p-3.5 space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div>
+                    <span className="block font-sans font-bold text-[13px] text-foreground">
+                      Models by purpose
+                    </span>
+                    <span className="block font-mono text-[11px] text-[var(--dim)]">
+                      {modelsMetaText || 'Fetched live from Google Gemini API'}
+                    </span>
+                  </div>
+
+                  {onRefreshModels && (
+                    <button
+                      type="button"
+                      onClick={onRefreshModels}
+                      disabled={loadingModels || testing}
+                      className="font-sans font-bold text-xs px-2.5 py-1.5 border-2 border-border bg-card text-foreground cursor-pointer shadow-[2px_2px_0_0_var(--border)] active:translate-x-[1px] active:translate-y-[1px] inline-flex items-center gap-1.5 hover:bg-muted disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      {loadingModels ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <RefreshCw className="h-3.5 w-3.5" />
+                      )}
+                      <span>Refresh models</span>
+                    </button>
+                  )}
+                </div>
+
+                {modelsError && (
+                  <p className="font-mono text-xs text-[var(--bad)]">
+                    {modelsError}
+                  </p>
+                )}
+
+                {[
+                  {
+                    id: 'gemini-text-model',
+                    label: 'Chat & ideation model',
+                    value: geminiTextModel || 'gemini-3.5-flash-lite',
+                    options: resolvedGeminiTextOpts,
+                    onChange: onGeminiTextModelChange,
+                  },
+                  {
+                    id: 'gemini-draft-model',
+                    label: 'Drafting & copy model',
+                    value: geminiDraftModel || 'gemini-3.5-flash-lite',
+                    options: resolvedGeminiDraftOpts,
+                    onChange: onGeminiDraftModelChange,
+                  },
+                  {
+                    id: 'gemini-image-model',
+                    label: 'Slides & image model',
+                    value: geminiImageModel || 'gemini-nano-banana-2.1',
+                    options: resolvedGeminiImageOpts,
+                    onChange: onGeminiImageModelChange,
+                  },
+                ].map((field) => (
+                  <div key={field.id}>
+                    <label
+                      htmlFor={field.id}
+                      className="block font-sans font-bold text-[12px] text-foreground mb-1"
+                    >
+                      {field.label}
+                    </label>
+                    <Select
+                      value={field.value}
+                      onValueChange={(nextValue) =>
+                        field.onChange && field.onChange(nextValue)
+                      }
+                    >
+                      <SelectTrigger id={field.id} className="w-full h-11">
+                        <SelectValue placeholder={field.value} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {field.options.map((opt) => (
+                          <SelectItem key={opt.value} value={opt.value}>
+                            <span className="flex items-center gap-2 min-w-0">
+                              <span className="truncate">{opt.label}</span>
+                              {opt.label.toLowerCase() !== opt.value.toLowerCase() && (
+                                <span className="shrink-0 text-[11px] opacity-65 font-normal">
+                                  {opt.value}
+                                </span>
+                              )}
+                            </span>
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                ))}
+              </div>
+            )}
+
             {/* Ollama specific inputs */}
             {id === 'ollama' && (
               <div className="mt-3 space-y-3">
@@ -202,7 +349,7 @@ export function ProviderRow({
                     type="text"
                     value={baseUrl || 'https://api.ollama.com'}
                     onChange={(e) => onBaseUrlChange && onBaseUrlChange(e.target.value)}
-                    className="w-full font-mono text-[15px] leading-normal border-2 border-border bg-background text-foreground px-3 py-2.25 mb-1 focus:outline-none focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2"
+                    className="w-full h-11 font-mono text-[15px] leading-normal border-2 border-border bg-background text-foreground px-3 py-2.5 mb-1 focus:outline-none focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2"
                   />
                   <p className="text-[13px] text-[var(--dim)] font-sans">
                     Ollama Cloud API URL. No local server required.
@@ -216,18 +363,24 @@ export function ProviderRow({
                   >
                     Cloud model
                   </label>
-                  <select
-                    id="ollama-cloud-model"
+                  <Select
                     value={model || 'gemma4:31b'}
-                    onChange={(e) => onModelChange && onModelChange(e.target.value)}
-                    className="w-full font-mono text-[15px] leading-normal border-2 border-border bg-background text-foreground px-3 py-2.25 mb-1 focus:outline-none focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2 cursor-pointer"
+                    onValueChange={(nextValue) => onModelChange && onModelChange(nextValue)}
                   >
-                    {modelOptions.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
+                    <SelectTrigger
+                      id="ollama-cloud-model"
+                      className="w-full h-11 bg-background mb-1"
+                    >
+                      <SelectValue placeholder={model || 'gemma4:31b'} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {modelOptions.map((opt) => (
+                        <SelectItem key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                   <p className="text-[13px] text-[var(--dim)] font-sans">
                     Default: Google Gemma 4 (31B parameter).
                   </p>
@@ -303,7 +456,11 @@ export function ProviderRow({
                 <span
                   className={cn(
                     'font-mono text-xs font-medium ml-1',
-                    testResult.success ? 'text-[var(--ok)]' : 'text-[var(--bad)]'
+                    !testResult.success
+                      ? 'text-[var(--bad)]'
+                      : testResult.warning
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : 'text-[var(--ok)]'
                   )}
                 >
                   {testResult.message}

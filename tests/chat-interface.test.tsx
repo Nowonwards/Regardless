@@ -1,6 +1,7 @@
 import React from 'react';
 import { render, screen } from '@testing-library/react';
 import { ChatInterface } from '@/components/chat/ChatInterface';
+import { clearSuggestionsCache } from '@/lib/chat/suggestions-cache';
 
 jest.mock('next/navigation', () => ({
   useRouter: () => ({
@@ -11,6 +12,7 @@ jest.mock('next/navigation', () => ({
 
 describe('ChatInterface Component', () => {
   beforeEach(() => {
+    clearSuggestionsCache();
     global.fetch = jest.fn().mockImplementation((url: string) => {
       if (typeof url === 'string' && url.includes('/api/chat/suggestions')) {
         return Promise.resolve({
@@ -322,6 +324,315 @@ describe('ChatInterface Component', () => {
     expect(global.fetch).toHaveBeenCalledWith(
       expect.stringContaining('/api/chat/suggestions?exclude=')
     );
+  });
+
+  it('keeps user message and live Thinking loader visible when sessionId updates mid-stream', async () => {
+    const { fireEvent, waitFor } = require('@testing-library/react');
+    const { TextEncoder, TextDecoder } = require('util');
+    Object.assign(global, { TextEncoder, TextDecoder });
+    const encoder = new TextEncoder();
+
+    let releaseSecondChunk!: () => void;
+    const secondChunkGate = new Promise<void>((resolve) => {
+      releaseSecondChunk = resolve;
+    });
+
+    global.fetch = jest.fn().mockImplementation((url: string) => {
+      if (typeof url === 'string' && url.includes('/api/chat/suggestions')) {
+        return Promise.resolve({
+          ok: true,
+          json: () => Promise.resolve({ suggestions: [] }),
+        });
+      }
+      if (typeof url === 'string' && url === '/api/chat') {
+        let step = 0;
+        const stream = {
+          getReader: () => ({
+            read: async () => {
+              if (step === 0) {
+                step = 1;
+                return {
+                  done: false,
+                  value: encoder.encode(
+                    'data: {"type":"session_info","sessionId":"sess-created-1","title":"Redis"}\n\n'
+                  ),
+                };
+              }
+              if (step === 1) {
+                step = 2;
+                await secondChunkGate;
+                return {
+                  done: false,
+                  value: encoder.encode(
+                    'data: {"type":"text","delta":"Here are ideas about Redis."}\n\ndata: {"type":"done","done":true,"sessionId":"sess-created-1"}\n\n'
+                  ),
+                };
+              }
+              return { done: true, value: undefined };
+            },
+          }),
+        };
+        return Promise.resolve({ ok: true, body: stream });
+      }
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({ messages: [], usedIdeas: [] }),
+      });
+    }) as jest.Mock;
+
+    function Wrapper() {
+      const [sid, setSid] = React.useState('new');
+      return (
+        <ChatInterface
+          sessionId={sid}
+          platforms={['INSTAGRAM']}
+          connectedPlatforms={['INSTAGRAM']}
+          sessions={[]}
+          onSessionUpdate={(_title, newSid) => {
+            if (newSid) setSid(newSid);
+          }}
+        />
+      );
+    }
+
+    render(<Wrapper />);
+
+    const textarea = screen.getByPlaceholderText(
+      'Ask for ideas, paste a news link, or start from a suggestion...'
+    );
+    fireEvent.change(textarea, { target: { value: 'Redis caching strategies' } });
+    fireEvent.click(screen.getByRole('button', { name: /send message/i }));
+
+    // Immediately hides empty suggestion state and shows user message + Thinking loader
+    await waitFor(() => {
+      expect(screen.queryByText('What should we post about?')).not.toBeInTheDocument();
+      expect(screen.getByText('Redis caching strategies')).toBeInTheDocument();
+      expect(screen.getByText('Thinking')).toBeInTheDocument();
+    });
+
+    // Even after session_info changed sessionId to "sess-created-1", loader & message stay intact
+    expect(screen.getByText('Redis caching strategies')).toBeInTheDocument();
+    expect(screen.queryByText('What should we post about?')).not.toBeInTheDocument();
+
+    releaseSecondChunk();
+    await waitFor(() => {
+      expect(screen.getByText('Here are ideas about Redis.')).toBeInTheDocument();
+    });
+  });
+
+  it('reuses 30-minute client in-memory suggestions cache on remount until Shuffle is clicked', async () => {
+    const { fireEvent } = require('@testing-library/react');
+
+    const { unmount } = render(
+      <ChatInterface
+        sessionId="new"
+        platforms={['INSTAGRAM']}
+        connectedPlatforms={['INSTAGRAM']}
+        sessions={[]}
+      />
+    );
+
+    await screen.findByText("Scan today's top AI model releases");
+    const callsAfterFirstMount = (global.fetch as jest.Mock).mock.calls.filter(([url]) =>
+      String(url).includes('/api/chat/suggestions')
+    );
+    expect(callsAfterFirstMount).toHaveLength(1);
+
+    unmount();
+
+    // Remount within 30m TTL should render immediately from client cache with zero extra fetch
+    render(
+      <ChatInterface
+        sessionId="new"
+        platforms={['INSTAGRAM']}
+        connectedPlatforms={['INSTAGRAM']}
+        sessions={[]}
+      />
+    );
+
+    expect(screen.getByText("Scan today's top AI model releases")).toBeInTheDocument();
+    const callsAfterSecondMount = (global.fetch as jest.Mock).mock.calls.filter(([url]) =>
+      String(url).includes('/api/chat/suggestions')
+    );
+    expect(callsAfterSecondMount).toHaveLength(1);
+
+    // Shuffle bypasses cache and requests with ?exclude=
+    fireEvent.click(screen.getByRole('button', { name: /shuffle suggestions/i }));
+    const callsAfterShuffle = (global.fetch as jest.Mock).mock.calls.filter(([url]) =>
+      String(url).includes('/api/chat/suggestions?exclude=')
+    );
+    expect(callsAfterShuffle).toHaveLength(1);
+  });
+
+  it('renders persisted error notice from chat history and retries with the saved user prompt', async () => {
+    const { fireEvent, waitFor } = require('@testing-library/react');
+    const { TextEncoder, TextDecoder } = require('util');
+    Object.assign(global, { TextEncoder, TextDecoder });
+    const encoder = new TextEncoder();
+
+    global.fetch = jest.fn().mockImplementation((url: string) => {
+      if (typeof url === 'string' && url.includes('/api/chat/history?sessionId=sess-err-1')) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              messages: [
+                {
+                  id: 'm1',
+                  role: 'user',
+                  content: 'Retryable AI news prompt',
+                  createdAt: new Date().toISOString(),
+                },
+                {
+                  id: 'm2',
+                  role: 'assistant',
+                  content: 'Failed to generate stream completion: Add usage credits',
+                  metadata: {
+                    error: true,
+                    errorMessage: 'Failed to generate stream completion: Add usage credits',
+                  },
+                  createdAt: new Date().toISOString(),
+                },
+              ],
+              usedIdeas: [],
+            }),
+        });
+      }
+      if (typeof url === 'string' && url === '/api/chat') {
+        const stream = {
+          getReader: () => {
+            let sent = false;
+            return {
+              read: async () => {
+                if (!sent) {
+                  sent = true;
+                  return {
+                    done: false,
+                    value: encoder.encode(
+                      'data: {"type":"text","delta":"Recovered response"}\n\ndata: {"type":"done","done":true,"sessionId":"sess-err-1"}\n\n'
+                    ),
+                  };
+                }
+                return { done: true, value: undefined };
+              },
+            };
+          },
+        };
+        return Promise.resolve({ ok: true, body: stream });
+      }
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({ suggestions: [] }),
+      });
+    }) as jest.Mock;
+
+    render(
+      <ChatInterface
+        sessionId="sess-err-1"
+        platforms={['INSTAGRAM']}
+        connectedPlatforms={['INSTAGRAM']}
+        sessions={[]}
+      />
+    );
+
+    expect(await screen.findByText('AI Provider Notice')).toBeInTheDocument();
+    expect(
+      screen.getByText('Failed to generate stream completion: Add usage credits')
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /retry/i }));
+
+    await waitFor(() => {
+      const chatCalls = (global.fetch as jest.Mock).mock.calls.filter(
+        ([callUrl]) => callUrl === '/api/chat'
+      );
+      expect(chatCalls.length).toBe(1);
+      const sentBody = JSON.parse(chatCalls[0][1].body);
+      expect(sentBody.message).toBe('Retryable AI news prompt');
+      expect(sentBody.isRetry).toBe(true);
+      expect(screen.getByText('Recovered response')).toBeInTheDocument();
+      expect(screen.getAllByText('Retryable AI news prompt')).toHaveLength(1);
+    });
+  });
+
+  it('displays real format badges (Carousel, Single Image, Reel) and lets users switch format before drafting', async () => {
+    const { fireEvent, waitFor } = require('@testing-library/react');
+    const mixedIdeas = [
+      {
+        id: 'idea-carousel',
+        title: 'Architecture Breakdown Carousel',
+        description: 'Carousel post',
+        hook: 'How it scales',
+        angle: 'Deep dive',
+        keyPoints: ['Point 1', 'Point 2', 'Point 3', 'Point 4'],
+        suggestedFormat: 'carousel' as const,
+        hashtags: ['#arch'],
+        platform: 'INSTAGRAM' as const,
+      },
+      {
+        id: 'idea-single',
+        title: 'Quick Benchmark Graphic',
+        description: 'Single graphic post',
+        hook: 'Latency vs Throughput',
+        angle: 'Benchmark',
+        keyPoints: ['Point 1', 'Point 2'],
+        suggestedFormat: 'single-image' as const,
+        hashtags: ['#bench'],
+        platform: 'INSTAGRAM' as const,
+      },
+      {
+        id: 'idea-reel',
+        title: 'Fast Demo Video Reel',
+        description: 'Reel video post',
+        hook: 'Watch it run in 30s',
+        angle: 'Demo',
+        keyPoints: ['Point 1', 'Point 2'],
+        suggestedFormat: 'video' as const,
+        hashtags: ['#demo'],
+        platform: 'INSTAGRAM' as const,
+      },
+    ];
+
+    render(
+      <ChatInterface
+        sessionId="new"
+        platforms={['INSTAGRAM']}
+        connectedPlatforms={['INSTAGRAM']}
+        sessions={[]}
+        injectedIdeas={mixedIdeas}
+      />
+    );
+
+    // Real badges & metadata instead of hardcoded "N slides"
+    expect(screen.getByText('4 slides')).toBeInTheDocument();
+    expect(screen.getByText('1 image')).toBeInTheDocument();
+    expect(screen.getByText('Short video')).toBeInTheDocument();
+
+    // Switch the Reel idea to Carousel without changing checkbox selection
+    const reelCardCheckbox = screen.getByRole('checkbox', { name: /fast demo video reel/i });
+    expect(reelCardCheckbox).toHaveAttribute('aria-checked', 'true');
+
+    const formatGroup = screen.getByRole('group', { name: /format for fast demo video reel/i });
+    const carouselBtn = Array.from(formatGroup.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Carousel'
+    )!;
+    fireEvent.click(carouselBtn);
+
+    // Selection count stays 3, format switches from Reel -> Carousel
+    expect(reelCardCheckbox).toHaveAttribute('aria-checked', 'true');
+    expect(screen.queryByText('Short video')).not.toBeInTheDocument();
+
+    // Drafting sends overridden suggestedFormat = 'carousel'
+    fireEvent.click(screen.getByRole('button', { name: /draft 3 selected/i }));
+    await waitFor(() => {
+      const draftCalls = (global.fetch as jest.Mock).mock.calls.filter(
+        ([callUrl]) => callUrl === '/api/drafts'
+      );
+      expect(draftCalls.length).toBe(1);
+      const payload = JSON.parse(draftCalls[0][1].body);
+      const draftedReelIdea = payload.ideas.find((i: any) => i.id === 'idea-reel');
+      expect(draftedReelIdea.suggestedFormat).toBe('carousel');
+    });
   });
 });
 

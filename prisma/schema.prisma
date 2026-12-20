@@ -48,6 +48,8 @@ model User {
   ideas              Idea[]
   notifications      Notification[]
   aiSettings         UserAiSetting?
+  storageSetting     UserStorageSetting?
+  storageAssets      StorageAsset[]
 }
 
 model PlatformConnection {
@@ -130,6 +132,7 @@ model Post {
 
   versions        PostVersion[]
   publishAttempts PublishAttempt[]
+  storageAssets   StorageAsset[]
 }
 
 model PostVersion {
@@ -173,17 +176,73 @@ model Notification {
 }
 
 model UserAiSetting {
-  id             String    @id @default(cuid())
-  userId         String    @unique
-  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  ollamaApiKey   String?
-  ollamaBaseUrl  String?   @default("https://api.ollama.com")
-  ollamaModel    String?   @default("gemma4:31b")
-  higgsfieldKey  String?
-  composioApiKey String?
-  reelProvider   String    @default("higgsfield")
-  slideProvider  String    @default("composio_gemini")
-  textProvider   String    @default("ollama")
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  id               String    @id @default(cuid())
+  userId           String    @unique
+  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ollamaApiKey     String?
+  ollamaBaseUrl    String?   @default("https://api.ollama.com")
+  ollamaModel      String?   @default("gemma4:31b")
+  geminiApiKey     String?
+  geminiTextModel  String?   @default("gemini-3.5-flash-lite")
+  geminiDraftModel String?   @default("gemini-3.5-flash-lite")
+  geminiImageModel String?   @default("gemini-nano-banana-2.1")
+  higgsfieldKey    String?
+  composioApiKey   String?
+  reelProvider     String    @default("higgsfield")
+  slideProvider    String    @default("composio_gemini")
+  textProvider     String    @default("ollama")
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+}
+
+model UserStorageSetting {
+  id                      String    @id @default(cuid())
+  userId                  String    @unique
+  user                    User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider                String    @default("cloudinary")
+  activeProvider          String    @default("cloudinary")
+  fallbackEnabled         Boolean   @default(true)
+  cloudinaryCloudName     String?
+  cloudinaryApiKey        String?
+  cloudinaryApiSecret     String?
+  cloudinaryFolder        String?   @default("regardless")
+  connected               Boolean   @default(false)
+  verifiedAt              DateTime?
+  googleDriveConnected    Boolean   @default(false)
+  googleDriveEmail        String?
+  googleDriveClientId     String?
+  googleDriveClientSecret String?
+  googleDriveRefreshToken String?
+  googleDriveAccessToken  String?
+  googleDriveTokenExpiry  DateTime?
+  googleDriveFolderId     String?
+  googleDriveFolderName   String?   @default("Regardless")
+  googleDriveVerifiedAt   DateTime?
+  createdAt               DateTime  @default(now())
+  updatedAt               DateTime  @updatedAt
+}
+
+model StorageAsset {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  postId       String?
+  post         Post?    @relation(fields: [postId], references: [id], onDelete: SetNull)
+  kind         String   // 'slide' | 'image' | 'video' | 'reel' | 'poster'
+  resourceType String   // 'image' | 'video'
+  provider     String   @default("cloudinary")
+  publicId     String?
+  url          String
+  format       String?
+  bytes        Int?
+  width        Int?
+  height       Int?
+  duration     Float?
+  slideNumber  Int?
+  label        String?
+  createdAt    DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([userId, postId])
+  @@index([userId, kind])
 }

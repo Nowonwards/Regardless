@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUser } from '@/lib/auth';
-import { getUserAiConfig, saveUserAiConfig } from '@/lib/ai-config';
+import { AiProviderId, getUserAiConfig, saveUserAiConfig } from '@/lib/ai-config';
 
 /**
  * GET /api/settings/ai
@@ -16,9 +16,9 @@ export async function GET(_request: NextRequest) {
     const config = await getUserAiConfig(user.id);
     return NextResponse.json({ config });
   } catch (error: any) {
-    console.error('[/api/settings/ai GET]', error);
+    console.error('[/api/settings/ai GET]', error?.name || 'Error', error?.code || '');
     return NextResponse.json(
-      { error: error?.message || 'Failed to fetch AI settings' },
+      { error: 'Failed to fetch AI settings' },
       { status: 500 }
     );
   }
@@ -44,16 +44,16 @@ export async function POST(request: NextRequest) {
       config,
     });
   } catch (error: any) {
-    console.error('[/api/settings/ai POST]', error);
+    console.error('[/api/settings/ai POST]', error?.name || 'Error', error?.code || '');
     return NextResponse.json(
-      { error: error?.message || 'Failed to save AI settings' },
+      { error: 'Failed to save AI settings' },
       { status: 500 }
     );
   }
 }
 
 /**
- * DELETE /api/settings/ai?provider=ollama|higgsfield|composio
+ * DELETE /api/settings/ai?provider=gemini|ollama|higgsfield|composio
  * Explicitly disconnects an AI provider and removes its key from the database.
  */
 export async function DELETE(request: NextRequest) {
@@ -64,11 +64,11 @@ export async function DELETE(request: NextRequest) {
     }
 
     const url = new URL(request.url);
-    const provider = url.searchParams.get('provider') as 'ollama' | 'higgsfield' | 'composio';
+    const provider = url.searchParams.get('provider') as AiProviderId;
 
-    if (!provider || !['ollama', 'higgsfield', 'composio'].includes(provider)) {
+    if (!provider || !['gemini', 'ollama', 'higgsfield', 'composio'].includes(provider)) {
       return NextResponse.json(
-        { error: 'Valid provider (ollama, higgsfield, composio) is required.' },
+        { error: 'Valid provider (gemini, ollama, higgsfield, composio) is required.' },
         { status: 400 }
       );
     }
@@ -81,9 +81,9 @@ export async function DELETE(request: NextRequest) {
       config,
     });
   } catch (error: any) {
-    console.error('[/api/settings/ai DELETE]', error);
+    console.error('[/api/settings/ai DELETE]', error?.name || 'Error', error?.code || '');
     return NextResponse.json(
-      { error: error?.message || 'Failed to disconnect AI provider' },
+      { error: 'Failed to disconnect AI provider' },
       { status: 500 }
     );
   }

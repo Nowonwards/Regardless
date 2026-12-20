@@ -10,6 +10,7 @@ import { Switch } from '@/components/ui/switch';
 import { Separator } from '@/components/ui/separator';
 import { PlatformConnections } from '@/components/platform/PlatformConnections';
 import { AiProvidersTab } from '@/components/settings/AiProvidersTab';
+import { CloudinarySetupCard } from '@/components/storage/CloudinarySetupCard';
 import { Bell, Shield, Key, Palette, Database, Loader2 } from 'lucide-react';
 import { useTheme } from '@/components/theme-provider';
 import { useToast } from '@/hooks/use-toast';
@@ -23,7 +24,7 @@ function SettingsPageInner() {
   const router = useRouter();
   const tabParam = searchParams.get('tab');
   const [activeTab, setActiveTab] = useState(
-    tabParam && ['profile', 'platforms', 'ai', 'notifications', 'advanced'].includes(tabParam)
+    tabParam && ['profile', 'platforms', 'ai', 'storage', 'notifications', 'advanced'].includes(tabParam)
       ? tabParam
       : 'profile'
   );
@@ -32,7 +33,7 @@ function SettingsPageInner() {
 
   useEffect(() => {
     const tab = searchParams.get('tab');
-    if (tab && ['profile', 'platforms', 'ai', 'notifications', 'advanced'].includes(tab)) {
+    if (tab && ['profile', 'platforms', 'ai', 'storage', 'notifications', 'advanced'].includes(tab)) {
       setActiveTab(tab);
     }
   }, [searchParams]);
@@ -133,6 +134,7 @@ function SettingsPageInner() {
     { id: 'profile', label: 'Profile' },
     { id: 'platforms', label: 'Platforms' },
     { id: 'ai', label: 'AI providers' },
+    { id: 'storage', label: 'Storage' },
     { id: 'notifications', label: 'Notifications' },
     { id: 'advanced', label: 'Advanced' },
   ];
@@ -256,6 +258,12 @@ function SettingsPageInner() {
       {activeTab === 'ai' && (
         <div className="space-y-6">
           <AiProvidersTab />
+        </div>
+      )}
+
+      {activeTab === 'storage' && (
+        <div className="space-y-6">
+          <CloudinarySetupCard />
         </div>
       )}
 

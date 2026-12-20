@@ -6,6 +6,13 @@ import { Calendar as CalendarIcon, Clock, Sparkles, X, Check, ArrowRight, AlertT
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Calendar } from '@/components/ui/calendar';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Platform } from '@/types';
 import { cn } from '@/lib/utils';
 
@@ -233,17 +240,21 @@ export function ScheduleModal({
               <div className="flex items-center gap-2">
                 {/* Hour Select */}
                 <div className="flex-1">
-                  <select
-                    value={selectedHour}
-                    onChange={(e) => setSelectedHour(e.target.value)}
-                    className="w-full h-10 px-3 rounded-none border border-border bg-background text-xs font-mono font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-accent"
-                  >
-                    {Array.from({ length: 12 }, (_, i) => String(i + 1)).map((h) => (
-                      <option key={h} value={h}>
-                        {h.padStart(2, '0')}
-                      </option>
-                    ))}
-                  </select>
+                  <Select value={selectedHour} onValueChange={setSelectedHour}>
+                    <SelectTrigger
+                      aria-label="Hour"
+                      className="w-full h-10 border border-border bg-background text-xs font-semibold"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {Array.from({ length: 12 }, (_, i) => String(i + 1)).map((h) => (
+                        <SelectItem key={h} value={h}>
+                          {h.padStart(2, '0')}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
 
                 <span className="font-bold text-muted-foreground text-base">:</span>

@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUser } from '@/lib/auth';
 import { getResolvedAiCredentials, saveUserAiConfig } from '@/lib/ai-config';
-import { config as configHiggsfield } from '@higgsfield/client/v2';
+import { testGeminiConnection } from '@/lib/gemini';
+import { verifyHiggsfieldCredentials } from '@/lib/video/higgsfield';
 import { Composio } from '@composio/core';
 
 /**
  * POST /api/settings/ai/test
- * Validates connection for a selected AI provider (Ollama Cloud, Higgsfield, or Composio)
+ * Validates connection for a selected AI provider (Google Gemini Direct, Ollama Cloud, Higgsfield, or Composio)
  * and automatically persists verified working keys to the database.
  */
 export async function POST(request: NextRequest) {
@@ -17,9 +18,72 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json();
-    const { provider, apiKey, baseUrl, model, credentials } = body;
+    const {
+      provider,
+      apiKey,
+      baseUrl,
+      model,
+      textModel,
+      draftModel,
+      imageModel,
+      credentials,
+    } = body;
 
     const saved = await getResolvedAiCredentials(user.id);
+
+    if (provider === 'gemini') {
+      const activeKey = apiKey && !apiKey.includes('••••') ? apiKey.trim() : saved.geminiApiKey;
+
+      if (!activeKey) {
+        return NextResponse.json({
+          success: false,
+          keyValid: false,
+          modelReady: false,
+          message: 'Google Gemini API key is required.',
+        });
+      }
+
+      const selectedTextModel =
+        typeof textModel === 'string' && textModel.trim()
+          ? textModel.trim()
+          : saved.geminiTextModel;
+      const selectedDraftModel =
+        typeof draftModel === 'string' && draftModel.trim()
+          ? draftModel.trim()
+          : saved.geminiDraftModel;
+      const selectedImageModel =
+        typeof imageModel === 'string' && imageModel.trim()
+          ? imageModel.trim()
+          : saved.geminiImageModel;
+
+      const probe = await testGeminiConnection(activeKey, selectedTextModel);
+
+      let updatedConfig = null;
+      if (probe.keyValid) {
+        try {
+          updatedConfig = await saveUserAiConfig(user.id, {
+            geminiApiKey: activeKey,
+            geminiTextModel: selectedTextModel,
+            geminiDraftModel: selectedDraftModel,
+            geminiImageModel: selectedImageModel,
+          });
+        } catch (saveErr) {
+          console.error('[test/gemini] Auto-save error:', saveErr);
+        }
+      }
+
+      return NextResponse.json({
+        success: probe.success,
+        keyValid: probe.keyValid,
+        modelReady: probe.modelReady,
+        warning: probe.warning,
+        latencyMs: probe.latencyMs,
+        message: probe.message,
+        models: probe.catalog,
+        saved: Boolean(updatedConfig),
+        config: updatedConfig,
+      });
+    }
 
     if (provider === 'ollama') {
       const activeKey = apiKey && !apiKey.includes('••••') ? apiKey.trim() : saved.ollamaApiKey;
@@ -107,34 +171,33 @@ export async function POST(request: NextRequest) {
       }
 
       const startTime = Date.now();
-      try {
-        configHiggsfield({ credentials: activeCreds });
-        const latency = Date.now() - startTime;
+      const verification = await verifyHiggsfieldCredentials(activeCreds);
+      const latency = Date.now() - startTime;
 
-        let updatedConfig = null;
-        if (activeCreds) {
-          try {
-            updatedConfig = await saveUserAiConfig(user.id, {
-              higgsfieldKey: activeCreds,
-            });
-          } catch (saveErr) {
-            console.error('[test/higgsfield] Auto-save error:', saveErr);
-          }
-        }
-
-        return NextResponse.json({
-          success: true,
-          latencyMs: latency,
-          message: 'Higgsfield AI connected & saved successfully.',
-          saved: Boolean(updatedConfig),
-          config: updatedConfig,
-        });
-      } catch (err: any) {
+      if (!verification.valid) {
         return NextResponse.json({
           success: false,
-          message: `Higgsfield configuration error: ${err?.message || 'Invalid credentials format'}`,
+          latencyMs: latency,
+          message: verification.message,
         });
       }
+
+      let updatedConfig = null;
+      try {
+        updatedConfig = await saveUserAiConfig(user.id, {
+          higgsfieldKey: activeCreds,
+        });
+      } catch (saveErr) {
+        console.error('[test/higgsfield] Auto-save error:', saveErr);
+      }
+
+      return NextResponse.json({
+        success: true,
+        latencyMs: latency,
+        message: `Higgsfield AI connected & saved in ${latency}ms.`,
+        saved: Boolean(updatedConfig),
+        config: updatedConfig,
+      });
     }
 
     if (provider === 'composio') {

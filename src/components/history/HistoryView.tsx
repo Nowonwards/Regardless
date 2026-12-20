@@ -25,6 +25,14 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Separator } from '@/components/ui/separator';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { PaginationBar, PaginationMetadata } from '@/components/ui/pagination-bar';
 import { cn } from '@/lib/utils';
 import { Platform, PostWithRelations, PostStatus } from '@/types';
 
@@ -55,9 +63,16 @@ interface HistoryViewProps {
   posts: PostWithRelations[];
   onPostClick?: (post: PostWithRelations) => void;
   onRetryPublish: (postId: string) => void;
-  onLoadMore: () => void;
-  hasMore: boolean;
+  onLoadMore?: () => void;
+  hasMore?: boolean;
   isLoading: boolean;
+  pagination?: PaginationMetadata;
+  onPageChange?: (page: number) => void;
+  onPageSizeChange?: (limit: number) => void;
+  searchQuery?: string;
+  onSearchChange?: (query: string) => void;
+  platformFilter?: Platform | 'all';
+  onPlatformFilterChange?: (platform: Platform | 'all') => void;
 }
 
 export function HistoryView({
@@ -66,26 +81,57 @@ export function HistoryView({
   onLoadMore,
   hasMore,
   isLoading,
+  pagination,
+  onPageChange,
+  onPageSizeChange,
+  searchQuery: controlledSearch,
+  onSearchChange,
+  platformFilter: controlledPlatform,
+  onPlatformFilterChange,
 }: HistoryViewProps) {
-  const [searchQuery, setSearchQuery] = useState('');
-  const [platformFilter, setPlatformFilter] = useState<Platform | 'all'>('all');
+  const [internalSearch, setInternalSearch] = useState('');
+  const [internalPlatform, setInternalPlatform] = useState<Platform | 'all'>('all');
   const [viewMode, setViewMode] = useState<'list' | 'grid'>('list');
   const [selectedPost, setSelectedPost] = useState<PostWithRelations | null>(null);
   const [activeSlide, setActiveSlide] = useState(0);
   const [copied, setCopied] = useState(false);
 
-  const filteredPosts = posts.filter((post) => {
-    const matchesSearch =
-      post.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (post.content?.caption && post.content.caption.toLowerCase().includes(searchQuery.toLowerCase()));
-    const matchesPlatform = platformFilter === 'all' || post.platform === platformFilter;
-    return matchesSearch && matchesPlatform;
-  });
+  const searchQuery = controlledSearch !== undefined ? controlledSearch : internalSearch;
+  const platformFilter =
+    controlledPlatform !== undefined ? controlledPlatform : internalPlatform;
+  const isServerPaginated = Boolean(pagination && onPageChange);
+
+  const filteredPosts = isServerPaginated
+    ? posts
+    : posts.filter((post) => {
+        const matchesSearch =
+          post.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
+          (post.content?.caption &&
+            post.content.caption.toLowerCase().includes(searchQuery.toLowerCase()));
+        const matchesPlatform = platformFilter === 'all' || post.platform === platformFilter;
+        return matchesSearch && matchesPlatform;
+      });
 
   const handleCopyCaption = (text: string) => {
     navigator.clipboard.writeText(text);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleSearchInput = (value: string) => {
+    if (onSearchChange) {
+      onSearchChange(value);
+    } else {
+      setInternalSearch(value);
+    }
+  };
+
+  const handlePlatformSelect = (value: Platform | 'all') => {
+    if (onPlatformFilterChange) {
+      onPlatformFilterChange(value);
+    } else {
+      setInternalPlatform(value);
+    }
   };
 
   return (
@@ -95,7 +141,7 @@ export function HistoryView({
         <div className="flex items-center gap-3">
           <h2 className="font-display text-xl font-bold">Published Posts</h2>
           <Badge variant="outline" className="text-xs font-mono border">
-            {posts.length} total
+            {pagination ? pagination.total : posts.length} total
           </Badge>
         </div>
 
@@ -105,21 +151,28 @@ export function HistoryView({
             <Input
               placeholder="Search published posts..."
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => handleSearchInput(e.target.value)}
               className="pl-9 w-60 h-9 text-xs font-mono rounded-none border border-border"
             />
           </div>
 
-          <select
+          <Select
             value={platformFilter}
-            onChange={(e) => setPlatformFilter(e.target.value as Platform | 'all')}
-            className="border border-border rounded-none px-3 py-1.5 text-xs font-mono bg-background text-foreground h-9"
+            onValueChange={(value) => handlePlatformSelect(value as Platform | 'all')}
           >
-            <option value="all">All Platforms</option>
-            <option value="INSTAGRAM">Instagram</option>
-            <option value="PINTEREST">Pinterest</option>
-            <option value="LINKEDIN">LinkedIn</option>
-          </select>
+            <SelectTrigger
+              aria-label="Filter by platform"
+              className="w-[170px] h-9 border border-border bg-background text-xs"
+            >
+              <SelectValue placeholder="All Platforms" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Platforms</SelectItem>
+              <SelectItem value="INSTAGRAM">Instagram</SelectItem>
+              <SelectItem value="PINTEREST">Pinterest</SelectItem>
+              <SelectItem value="LINKEDIN">LinkedIn</SelectItem>
+            </SelectContent>
+          </Select>
 
           <div className="flex items-center bg-surface border border-border rounded-none p-0.5">
             <Button
@@ -252,12 +305,30 @@ export function HistoryView({
           </div>
         )}
 
-        {hasMore && (
-          <div className="p-4 text-center">
-            <Button variant="outline" onClick={onLoadMore} disabled={isLoading} className="w-full sm:w-auto rounded-none border border-border font-mono text-xs font-semibold">
-              {isLoading ? 'Loading...' : 'Load More'}
-            </Button>
-          </div>
+        {isServerPaginated && pagination ? (
+          <PaginationBar
+            page={pagination.page}
+            totalPages={pagination.totalPages}
+            total={pagination.total}
+            limit={pagination.limit}
+            onPageChange={onPageChange!}
+            onPageSizeChange={onPageSizeChange}
+            itemLabel="posts"
+          />
+        ) : (
+          hasMore &&
+          onLoadMore && (
+            <div className="p-4 text-center">
+              <Button
+                variant="outline"
+                onClick={onLoadMore}
+                disabled={isLoading}
+                className="w-full sm:w-auto rounded-none border border-border font-mono text-xs font-semibold"
+              >
+                {isLoading ? 'Loading...' : 'Load More'}
+              </Button>
+            </div>
+          )
         )}
       </div>
 

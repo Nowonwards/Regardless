@@ -1,4 +1,9 @@
-import { createIdeationPrompt, formatChatTitle, IDEATION_SYSTEM_PROMPT } from '@/lib/agents/prompts';
+import {
+  createIdeationPrompt,
+  formatChatTitle,
+  IDEATION_SYSTEM_PROMPT,
+  userRequestedVideoOrReel,
+} from '@/lib/agents/prompts';
 
 describe('Ideation Prompts & Search Grounding', () => {
   it('creates ideation prompt with mandatory search grounding and target platforms', () => {
@@ -50,5 +55,29 @@ describe('Ideation Prompts & Search Grounding', () => {
     // Assert
     expect(IDEATION_SYSTEM_PROMPT).toContain('MANDATORY STRUCTURED IDEAS');
     expect(IDEATION_SYSTEM_PROMPT).toContain('```json');
+    expect(IDEATION_SYSTEM_PROMPT).toContain(
+      'ONLY propose when the user explicitly asks for a reel, video, short, or animation'
+    );
+  });
+
+  it('detects explicit video/reel requests and constrains ideation formats accordingly', () => {
+    // Arrange
+    const normalPrompt = 'create post ideas comparing Gemini 4 Neon and Claude Opus 5.5';
+    const reelPrompt = 'give me 3 Instagram reel video ideas for Gemini 4 Neon';
+
+    // Act
+    const normalMessages = createIdeationPrompt(normalPrompt, [], ['INSTAGRAM']);
+    const reelMessages = createIdeationPrompt(reelPrompt, [], ['INSTAGRAM']);
+
+    // Assert
+    expect(userRequestedVideoOrReel(normalPrompt)).toBe(false);
+    expect(userRequestedVideoOrReel(reelPrompt)).toBe(true);
+    expect(normalMessages[normalMessages.length - 1].content).toContain(
+      'Format Constraint (MANDATORY)'
+    );
+    expect(reelMessages[reelMessages.length - 1].content).toContain('Format Guidance');
+    expect(reelMessages[reelMessages.length - 1].content).not.toContain(
+      'Format Constraint (MANDATORY)'
+    );
   });
 });
