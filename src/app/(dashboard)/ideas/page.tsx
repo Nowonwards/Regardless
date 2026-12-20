@@ -36,6 +36,8 @@ export default function IdeasPage() {
             suggestedFormat: i.content?.suggestedFormat || (i.platform === 'PINTEREST' ? 'pin' : 'carousel'),
             hashtags: Array.isArray(i.content?.hashtags) ? i.content.hashtags : ['#tech'],
             cta: i.content?.cta || '',
+            targetAudience: i.content?.targetAudience || '',
+            creativeDirection: i.content?.creativeDirection,
             createdAt: i.createdAt,
             sessionId: i.sessionId,
             sessionTitle: i.sessionTitle || i.session?.title,
@@ -58,12 +60,19 @@ export default function IdeasPage() {
   const handleGenerateDrafts = async () => {
     if (selectedIdeas.length === 0) return;
 
+    const selectedObjects = ideas.filter(
+      (i) => selectedIdeas.includes(i.id) || selectedIdeas.includes(i.title)
+    );
+
+    if (selectedObjects.length > 3) {
+      const confirmed = window.confirm(
+        `You selected ${selectedObjects.length} ideas. Generating slides and reels makes paid API calls per asset—continue?`
+      );
+      if (!confirmed) return;
+    }
+
     setIsGenerating(true);
     try {
-      const selectedObjects = ideas.filter(
-        (i) => selectedIdeas.includes(i.id) || selectedIdeas.includes(i.title)
-      );
-
       const res = await fetch('/api/drafts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -74,6 +83,15 @@ export default function IdeasPage() {
       });
       if (res.ok) {
         router.push('/drafts');
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        if (errData?.code === 'CLOUDINARY_REQUIRED' && typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('regardless:cloudinary-required', {
+              detail: { message: errData.error },
+            })
+          );
+        }
       }
     } catch (error) {
       console.error('Failed to generate drafts:', error);

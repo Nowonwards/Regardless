@@ -142,9 +142,24 @@ export function ManualPostStudio() {
 
       if (res.ok) {
         const data = await res.json();
-        updateSlide(slideId, 'imageUrl', data.dataUrl || data.url);
+        updateSlide(slideId, 'imageUrl', data.url || data.dataUrl);
         updateSlide(slideId, 'imageFileName', file.name);
       } else {
+        const errData = await res.json().catch(() => ({}));
+        if (errData?.code === 'CLOUDINARY_REQUIRED') {
+          setErrorMessage(
+            errData.error ||
+              'Connect your Cloudinary account before uploading images for slides.'
+          );
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(
+              new CustomEvent('regardless:cloudinary-required', {
+                detail: { message: errData.error },
+              })
+            );
+          }
+          return;
+        }
         const reader = new FileReader();
         reader.onload = (event) => {
           if (event.target?.result) {

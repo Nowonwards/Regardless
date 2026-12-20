@@ -64,93 +64,114 @@ export default async function OverviewPage() {
   const in7Days = addDays(now, 7);
   const endOf7DaysDate = endOfDay(addDays(startOfTodayDate, 6));
 
-  const [
-    scheduledThisWeekCount,
-    needsApprovalCount,
-    failedCount,
-    nextPostRaw,
-    ideasCount,
-    draftedCount,
-    revisionCount,
-    approvedCount,
-    scheduledCount,
-    postedCount,
-    weekPostsRaw,
-    failedPostRaw,
-    queuePostsRaw,
-  ] = await Promise.all([
-    prisma.post.count({
-      where: {
-        userId,
-        status: 'SCHEDULED',
-        scheduledAt: {
-          gte: now,
-          lte: in7Days,
+  let scheduledThisWeekCount = 0;
+  let needsApprovalCount = 0;
+  let failedCount = 0;
+  let nextPostRaw: any = null;
+  let ideasCount = 0;
+  let draftedCount = 0;
+  let revisionCount = 0;
+  let approvedCount = 0;
+  let scheduledCount = 0;
+  let postedCount = 0;
+  let weekPostsRaw: any[] = [];
+  let failedPostRaw: any = null;
+  let queuePostsRaw: any[] = [];
+
+  try {
+    const results = await Promise.all([
+      prisma.post.count({
+        where: {
+          userId,
+          status: 'SCHEDULED',
+          scheduledAt: {
+            gte: now,
+            lte: in7Days,
+          },
         },
-      },
-    }),
-    prisma.post.count({
-      where: {
-        userId,
-        status: { in: ['DRAFTED', 'IN_REVISION'] },
-      },
-    }),
-    prisma.post.count({
-      where: {
-        userId,
-        status: 'FAILED',
-      },
-    }),
-    prisma.post.findFirst({
-      where: {
-        userId,
-        status: 'SCHEDULED',
-        scheduledAt: { gte: now },
-      },
-      orderBy: { scheduledAt: 'asc' },
-      include: {
-        versions: {
-          orderBy: { version: 'desc' },
-          take: 1,
+      }),
+      prisma.post.count({
+        where: {
+          userId,
+          status: { in: ['DRAFTED', 'IN_REVISION'] },
         },
-      },
-    }),
-    prisma.idea.count({ where: { userId } }),
-    prisma.post.count({ where: { userId, status: 'DRAFTED' } }),
-    prisma.post.count({ where: { userId, status: 'IN_REVISION' } }),
-    prisma.post.count({ where: { userId, status: 'APPROVED' } }),
-    prisma.post.count({ where: { userId, status: 'SCHEDULED' } }),
-    prisma.post.count({ where: { userId, status: 'POSTED' } }),
-    prisma.post.findMany({
-      where: {
-        userId,
-        scheduledAt: {
-          gte: startOfTodayDate,
-          lte: endOf7DaysDate,
+      }),
+      prisma.post.count({
+        where: {
+          userId,
+          status: 'FAILED',
         },
-        status: { in: ['SCHEDULED', 'APPROVED', 'DRAFTED'] },
-      },
-      orderBy: { scheduledAt: 'asc' },
-    }),
-    prisma.post.findFirst({
-      where: {
-        userId,
-        status: 'FAILED',
-      },
-      orderBy: { updatedAt: 'desc' },
-    }),
-    prisma.post.findMany({
-      where: {
-        userId,
-        status: { in: ['SCHEDULED', 'APPROVED'] },
-      },
-      orderBy: [
-        { scheduledAt: 'asc' },
-        { updatedAt: 'desc' },
-      ],
-      take: 4,
-    }),
-  ]);
+      }),
+      prisma.post.findFirst({
+        where: {
+          userId,
+          status: 'SCHEDULED',
+          scheduledAt: { gte: now },
+        },
+        orderBy: { scheduledAt: 'asc' },
+        include: {
+          versions: {
+            orderBy: { version: 'desc' },
+            take: 1,
+          },
+        },
+      }),
+      prisma.idea.count({ where: { userId } }),
+      prisma.post.count({ where: { userId, status: 'DRAFTED' } }),
+      prisma.post.count({ where: { userId, status: 'IN_REVISION' } }),
+      prisma.post.count({ where: { userId, status: 'APPROVED' } }),
+      prisma.post.count({ where: { userId, status: 'SCHEDULED' } }),
+      prisma.post.count({ where: { userId, status: 'POSTED' } }),
+      prisma.post.findMany({
+        where: {
+          userId,
+          scheduledAt: {
+            gte: startOfTodayDate,
+            lte: endOf7DaysDate,
+          },
+          status: { in: ['SCHEDULED', 'APPROVED', 'DRAFTED'] },
+        },
+        orderBy: { scheduledAt: 'asc' },
+      }),
+      prisma.post.findFirst({
+        where: {
+          userId,
+          status: 'FAILED',
+        },
+        orderBy: { updatedAt: 'desc' },
+      }),
+      prisma.post.findMany({
+        where: {
+          userId,
+          status: { in: ['SCHEDULED', 'APPROVED'] },
+        },
+        orderBy: [
+          { scheduledAt: 'asc' },
+          { updatedAt: 'desc' },
+        ],
+        take: 4,
+      }),
+    ]);
+
+    [
+      scheduledThisWeekCount,
+      needsApprovalCount,
+      failedCount,
+      nextPostRaw,
+      ideasCount,
+      draftedCount,
+      revisionCount,
+      approvedCount,
+      scheduledCount,
+      postedCount,
+      weekPostsRaw,
+      failedPostRaw,
+      queuePostsRaw,
+    ] = results;
+  } catch (error: any) {
+    const errorSummary = error?.message?.split('\n')?.[0] || 'Database query error';
+    console.warn(`[OverviewPage] Notice: Database query failed (${errorSummary}). Using default empty state.`);
+  }
 
   const nextPost = nextPostRaw ? formatPostForOverview(nextPostRaw) : null;
   const failedPost = failedPostRaw ? formatPostForOverview(failedPostRaw) : null;

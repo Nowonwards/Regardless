@@ -6,6 +6,13 @@ import { Calendar as CalendarIcon, Clock, Sparkles, X, Check, ArrowRight, AlertT
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Calendar } from '@/components/ui/calendar';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Platform } from '@/types';
 import { cn } from '@/lib/utils';
 
@@ -25,6 +32,7 @@ const TIME_PRESETS = [
   { label: '6:00 PM', hour: '6', minute: '00', period: 'PM' as const },
   { label: '8:00 PM', hour: '8', minute: '00', period: 'PM' as const },
 ];
+
 
 export function ScheduleModal({
   open,
@@ -51,7 +59,7 @@ export function ScheduleModal({
   });
   const [selectedMinute, setSelectedMinute] = useState<string>(() => {
     const m = getDefaultDate().getMinutes();
-    return m < 15 ? '00' : m < 30 ? '15' : m < 45 ? '30' : '45';
+    return String(m).padStart(2, '0');
   });
   const [selectedPeriod, setSelectedPeriod] = useState<'AM' | 'PM'>(() => {
     return getDefaultDate().getHours() >= 12 ? 'PM' : 'AM';
@@ -76,8 +84,26 @@ export function ScheduleModal({
     setSelectedDay(target);
     const h = target.getHours();
     setSelectedHour(h === 0 ? '12' : h > 12 ? String(h - 12) : String(h));
-    const m = target.getMinutes();
-    setSelectedMinute(m < 10 ? `0${m}` : String(m));
+    setSelectedMinute(String(min).padStart(2, '0'));
+    setSelectedPeriod(h >= 12 ? 'PM' : 'AM');
+  };
+
+  const applyQuickOffsetMinutes = (minutesFromNow: number) => {
+    const target = new Date(Date.now() + minutesFromNow * 60 * 1000);
+    setSelectedDay(target);
+    const h = target.getHours();
+    setSelectedHour(h === 0 ? '12' : h > 12 ? String(h - 12) : String(h));
+    setSelectedMinute(String(target.getMinutes()).padStart(2, '0'));
+    setSelectedPeriod(h >= 12 ? 'PM' : 'AM');
+  };
+
+  const adjustMinutes = (delta: number) => {
+    const current = calculateTargetDate();
+    const adjusted = new Date(current.getTime() + delta * 60 * 1000);
+    setSelectedDay(adjusted);
+    const h = adjusted.getHours();
+    setSelectedHour(h === 0 ? '12' : h > 12 ? String(h - 12) : String(h));
+    setSelectedMinute(String(adjusted.getMinutes()).padStart(2, '0'));
     setSelectedPeriod(h >= 12 ? 'PM' : 'AM');
   };
 
@@ -88,7 +114,11 @@ export function ScheduleModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+    >
       {/* Backdrop */}
       <div className="fixed inset-0 bg-black/70 transition-opacity" onClick={onClose} />
 
@@ -102,7 +132,10 @@ export function ScheduleModal({
                 <CalendarIcon className="h-4 w-4" />
               </div>
               <h3 className="font-display text-base font-bold text-foreground">Schedule Post</h3>
-              <Badge variant="outline" className="text-xs font-mono font-bold uppercase tracking-wider rounded-none border">
+              <Badge
+                variant="outline"
+                className="text-xs font-mono font-bold uppercase tracking-wider rounded-none border"
+              >
                 {platform}
               </Badge>
             </div>
@@ -126,6 +159,24 @@ export function ScheduleModal({
             Quick Scheduling Presets
           </label>
           <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => applyQuickOffsetMinutes(15)}
+              className="h-8 text-xs font-mono rounded-none border border-border bg-surface hover:bg-muted"
+            >
+              In 15 Min
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => applyQuickOffsetMinutes(60)}
+              className="h-8 text-xs font-mono rounded-none border border-border bg-surface hover:bg-muted"
+            >
+              In 1 Hour
+            </Button>
             <Button
               type="button"
               variant="outline"
@@ -189,34 +240,61 @@ export function ScheduleModal({
               <div className="flex items-center gap-2">
                 {/* Hour Select */}
                 <div className="flex-1">
-                  <select
-                    value={selectedHour}
-                    onChange={(e) => setSelectedHour(e.target.value)}
-                    className="w-full h-10 px-3 rounded-none border border-border bg-background text-xs font-mono font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-accent"
-                  >
-                    {Array.from({ length: 12 }, (_, i) => String(i + 1)).map((h) => (
-                      <option key={h} value={h}>
-                        {h.padStart(2, '0')}
-                      </option>
-                    ))}
-                  </select>
+                  <Select value={selectedHour} onValueChange={setSelectedHour}>
+                    <SelectTrigger
+                      aria-label="Hour"
+                      className="w-full h-10 border border-border bg-background text-xs font-semibold"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {Array.from({ length: 12 }, (_, i) => String(i + 1)).map((h) => (
+                        <SelectItem key={h} value={h}>
+                          {h.padStart(2, '0')}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
 
                 <span className="font-bold text-muted-foreground text-base">:</span>
 
-                {/* Minute Select */}
-                <div className="flex-1">
-                  <select
+                {/* Minute Direct Numeric Input */}
+                <div className="flex-1 relative">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    maxLength={2}
                     value={selectedMinute}
-                    onChange={(e) => setSelectedMinute(e.target.value)}
-                    className="w-full h-10 px-3 rounded-none border border-border bg-background text-xs font-mono font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-accent"
-                  >
-                    {['00', '15', '30', '45'].map((m) => (
-                      <option key={m} value={m}>
-                        {m}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(e) => {
+                      const val = e.target.value.replace(/\D/g, '');
+                      if (val === '') {
+                        setSelectedMinute('');
+                        return;
+                      }
+                      const num = parseInt(val, 10);
+                      if (num >= 0 && num <= 59) {
+                        setSelectedMinute(val.slice(0, 2));
+                      }
+                    }}
+                    onBlur={() => {
+                      const num = parseInt(selectedMinute, 10);
+                      if (isNaN(num) || num < 0) {
+                        setSelectedMinute('00');
+                      } else if (num > 59) {
+                        setSelectedMinute('59');
+                      } else {
+                        setSelectedMinute(String(num).padStart(2, '0'));
+                      }
+                    }}
+                    placeholder="00"
+                    aria-label="Minute (00-59)"
+                    className="w-full h-10 px-3 text-center rounded-none border border-border bg-background text-xs font-mono font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-accent"
+                  />
+                  <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-mono text-muted-foreground pointer-events-none">
+                    m
+                  </span>
                 </div>
 
                 {/* AM / PM Segmented Switch */}
@@ -248,6 +326,25 @@ export function ScheduleModal({
                 </div>
               </div>
 
+              {/* Minute Fine-Tune Steppers */}
+              <div className="flex items-center justify-between text-xs font-mono pt-0.5">
+                <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">
+                  Fine-tune:
+                </span>
+                <div className="flex items-center gap-1">
+                  {[-15, -5, -1, 1, 5, 15].map((delta) => (
+                    <button
+                      key={delta}
+                      type="button"
+                      onClick={() => adjustMinutes(delta)}
+                      className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-none border border-border bg-surface hover:bg-muted text-foreground transition-colors"
+                    >
+                      {delta > 0 ? `+${delta}m` : `${delta}m`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               {/* Time Quick Chips */}
               <div className="flex items-center flex-wrap gap-1.5 pt-1">
                 {TIME_PRESETS.map((t, idx) => (
@@ -261,7 +358,9 @@ export function ScheduleModal({
                     }}
                     className={cn(
                       'text-[10px] font-mono px-2 py-0.5 rounded-none border transition-colors',
-                      selectedHour === t.hour && selectedMinute === t.minute && selectedPeriod === t.period
+                      selectedHour === t.hour &&
+                        selectedMinute === t.minute &&
+                        selectedPeriod === t.period
                         ? 'bg-primary text-primary-foreground border-border font-bold'
                         : 'bg-surface border-border text-muted-foreground hover:text-foreground'
                     )}

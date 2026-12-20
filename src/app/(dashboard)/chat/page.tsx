@@ -14,7 +14,13 @@ export interface ChatSessionSummary {
   title?: string | null;
   createdAt: string | Date;
   updatedAt: string | Date;
-  messages?: Array<{ id: string; role: string; content: string }>;
+  messages?: Array<{
+    id: string;
+    role: string;
+    content: string;
+    metadata?: Record<string, unknown> | null;
+    createdAt?: string | Date;
+  }>;
   ideas?: IdeaContent[];
 }
 
@@ -22,6 +28,7 @@ function ChatPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const querySessionId = searchParams.get('sessionId');
+  const prevQuerySessionIdRef = useRef<string | null>(querySessionId);
 
   const pageContainerRef = useRef<HTMLDivElement>(null);
   const [sessions, setSessions] = useState<ChatSessionSummary[]>([]);
@@ -75,8 +82,6 @@ function ChatPageContent() {
         const targetId = preferSessionId || querySessionId;
         if (targetId && targetId !== 'new' && fetchedSessions.some((s) => s.id === targetId)) {
           setSessionId(targetId);
-        } else if (!targetId || targetId === 'new') {
-          setSessionId('new');
         }
       }
     } catch (err) {
@@ -90,9 +95,11 @@ function ChatPageContent() {
 
   // Sync state when URL query parameter changes
   useEffect(() => {
+    const prev = prevQuerySessionIdRef.current;
+    prevQuerySessionIdRef.current = querySessionId;
     if (querySessionId && sessions.some((s) => s.id === querySessionId)) {
       setSessionId(querySessionId);
-    } else if (!querySessionId) {
+    } else if (!querySessionId && prev) {
       setSessionId('new');
     }
   }, [querySessionId, sessions]);
@@ -152,7 +159,7 @@ function ChatPageContent() {
       className={cn(
         'w-full flex flex-col text-foreground bg-background',
         activeTab === 'chat'
-          ? 'h-full flex-1 min-h-0 overflow-hidden'
+          ? 'h-full flex-1 min-h-0 overflow-visible'
           : 'min-h-full space-y-6 pb-12'
       )}
     >

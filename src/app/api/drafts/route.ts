@@ -1,14 +1,30 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUser } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
-import { generateCompletion } from '@/lib/ollama';
 import { createDraftGenerationPrompt, createRevisionPrompt } from '@/lib/agents/prompts';
-import { generateSlideImage, generateGeminiText, generateReelWithGemini } from '@/lib/composio';
-import { buildSlideOgImageUrl } from '@/lib/og/slide-generator';
-import { generateLocalReelVideo } from '@/lib/video/reel-generator';
-import { Platform, PostStatus, PostContent, PostFormat } from '@/types';
+import { getResolvedAiCredentials } from '@/lib/ai-config';
+import { generateTextWithRouting } from '@/lib/ai-text';
+import { parseCreativeDirection } from '@/lib/creative-direction';
+import { inferBrandAndMoodDirection } from '@/lib/brand-dna';
+import { mapWithConcurrency } from '@/lib/async-utils';
+import { reconcileStaleReelStatus } from '@/lib/video/reel-queue';
+import {
+  normalizeFormat,
+  parseGeneratedDraft,
+  generateDraftTextStage,
+  resolveCreativeDirectionStage,
+  generateSlideAssetsStage,
+  startBackgroundReelRenderStage,
+} from '@/lib/drafts/pipeline';
+import { Platform, PostStatus, PostContent } from '@/types';
 import { Prisma } from '@prisma/client';
 import { createNotification } from '@/lib/notifications';
+import {
+  buildCloudinaryRequiredPayload,
+  isVisualPostFormat,
+  linkStorageAssetsToPost,
+} from '@/lib/storage/cloudinary';
+import { hasConnectedCloudStorage } from '@/lib/storage/provider';
 
 export async function GET(request: NextRequest) {
   try {
@@ -20,8 +36,39 @@ export async function GET(request: NextRequest) {
     const userId = user.id;
 
     const { searchParams } = new URL(request.url);
+    const postId = searchParams.get('postId');
     const status = searchParams.get('status') as PostStatus | null;
     const platform = searchParams.get('platform') as Platform | null;
+
+    if (postId) {
+      const post = await prisma.post.findFirst({
+        where: { id: postId, userId },
+        include: {
+          versions: { orderBy: { version: 'desc' } },
+          idea: true,
+          publishAttempts: { orderBy: { attemptedAt: 'desc' } },
+        },
+      });
+      if (!post) {
+        return NextResponse.json({ error: 'Post not found' }, { status: 404 });
+      }
+      const rawContent = post.content as unknown as PostContent;
+      const reconciled = reconcileStaleReelStatus(rawContent, post.id);
+      if (reconciled.updated) {
+        await prisma.post
+          .update({
+            where: { id: post.id },
+            data: { content: reconciled.content as unknown as Prisma.InputJsonValue },
+          })
+          .catch(() => null);
+      }
+      const mapped = {
+        ...post,
+        content: reconciled.content,
+        ideaTitle: post.idea?.title || post.title,
+      };
+      return NextResponse.json({ post: mapped, posts: [mapped] });
+    }
 
     const where: Record<string, unknown> = { userId };
     if (status) {
@@ -41,152 +88,28 @@ export async function GET(request: NextRequest) {
       },
     });
 
-    const mappedPosts = posts.map((p) => ({
-      ...p,
-      ideaTitle: p.idea?.title || p.title,
-    }));
+    const mappedPosts = posts.map((p) => {
+      const reconciled = reconcileStaleReelStatus(p.content as unknown as PostContent, p.id);
+      if (reconciled.updated) {
+        void prisma.post
+          .update({
+            where: { id: p.id },
+            data: { content: reconciled.content as unknown as Prisma.InputJsonValue },
+          })
+          .catch(() => null);
+      }
+      return {
+        ...p,
+        content: reconciled.content,
+        ideaTitle: p.idea?.title || p.title,
+      };
+    });
 
     return NextResponse.json({ posts: mappedPosts });
   } catch (error) {
     console.error('Get drafts error:', error);
     return NextResponse.json({ error: 'Failed to fetch drafts' }, { status: 500 });
   }
-}
-
-function normalizeFormat(formatStr?: string, platform?: Platform): PostFormat {
-  if (!formatStr) return platform === 'PINTEREST' ? 'pin' : 'carousel';
-  const lower = String(formatStr).toLowerCase().replace(/_/g, '-');
-  if (lower.includes('single') || lower === 'image') return 'single-image';
-  if (lower.includes('reel') || lower.includes('video') || lower.includes('short')) return 'video';
-  if (lower.includes('pin')) return 'pin';
-  if (lower.includes('text')) return 'text';
-  return 'carousel';
-}
-
-function parseGeneratedDraft(
-  response: string,
-  idea: { title: string; description: string; hook?: string; angle?: string; keyPoints?: string[]; hashtags?: string[]; content?: Record<string, unknown> },
-  platform: Platform,
-  targetFormat: PostFormat
-): PostContent {
-  const isSingle = targetFormat === 'single-image';
-  const isReel = targetFormat === 'video';
-
-  try {
-    const jsonMatch = response.match(/```(?:json)?\s*([\s\S]*?)\s*```/) || [null, response];
-    const raw = (jsonMatch[1] || response).trim();
-    const parsed = JSON.parse(raw);
-    if (parsed.slides && Array.isArray(parsed.slides) && parsed.slides.length > 0) {
-      let rawSlides = parsed.slides;
-      if (isSingle || isReel) {
-        // Enforce exactly 1 slide for single image or video cover
-        rawSlides = [rawSlides[0]];
-      }
-
-      const slides = rawSlides.map((s: any, idx: number) => ({
-        id: s.id || `slide-${idx + 1}`,
-        type: s.type || 'mixed',
-        imagePrompt: s.imagePrompt || `Clean modern minimalist graphic for ${idea.title}`,
-        text: s.text || s.body || '',
-        headline: s.headline || (idx === 0 ? idea.title : `Takeaway ${idx + 1}`),
-        body: s.body || s.text || idea.description || '',
-        order: idx + 1,
-      }));
-
-      return {
-        slides,
-        caption: parsed.caption || `${idea.title}\n\n${idea.description || idea.hook || ''}`,
-        hashtags: Array.isArray(parsed.hashtags) && parsed.hashtags.length > 0 ? parsed.hashtags : (idea.hashtags || ['#tech', '#programming', '#softwareengineering']),
-        altTexts: Array.isArray(parsed.altTexts) ? parsed.altTexts : [slides[0]?.headline || idea.title],
-        format: targetFormat,
-        reel: isReel ? parsed.reel : undefined,
-      };
-    }
-  } catch (err) {
-    console.warn('Fallback draft generation parsing for idea:', idea.title);
-  }
-
-  const keyPoints = Array.isArray(idea.content?.keyPoints)
-    ? (idea.content.keyPoints as string[])
-    : Array.isArray(idea.keyPoints)
-    ? idea.keyPoints
-    : [];
-
-  if (isSingle) {
-    const slides = [
-      {
-        id: 'slide-1',
-        type: 'mixed' as const,
-        imagePrompt: `Clean, high-tech informative graphic for "${idea.title}", sharp minimalist aesthetics, dark mode coding vibe`,
-        headline: idea.title,
-        body: idea.description || idea.hook || keyPoints.join(' • '),
-        text: idea.title,
-        order: 1,
-      },
-    ];
-    return {
-      slides,
-      caption: `${idea.title}\n\n${idea.description || ''}\n\nKey Highlights:\n${keyPoints.map((k) => `• ${k}`).join('\n')}\n\n${(idea.hashtags || ['#tech', '#programming']).join(' ')}`,
-      hashtags: idea.hashtags || ['#tech', '#programming'],
-      altTexts: [idea.title],
-      format: 'single-image',
-    };
-  }
-
-  if (isReel) {
-    const slides = [
-      {
-        id: 'slide-1',
-        type: 'mixed' as const,
-        imagePrompt: `Vertical 9:16 video cover for "${idea.title}", high-tech typography, dark mode`,
-        headline: idea.title,
-        body: 'Instagram Reel • Tech Briefing',
-        text: idea.title,
-        order: 1,
-      },
-    ];
-    return {
-      slides,
-      caption: `${idea.title}\n\n${idea.description || ''}\n\nKey Breakdown:\n${keyPoints.map((k) => `• ${k}`).join('\n')}\n\n${(idea.hashtags || ['#tech', '#developer', '#reel']).join(' ')}`,
-      hashtags: idea.hashtags || ['#tech', '#developer', '#coding'],
-      altTexts: [idea.title],
-      format: 'video',
-      reel: {
-        durationSeconds: 45,
-        scriptOverview: `Direct breakdown of ${idea.title}`,
-        scenes: [],
-      },
-    };
-  }
-
-  const slides = [
-    {
-      id: 'slide-1',
-      type: 'mixed' as const,
-      imagePrompt: `High-tech visual for "${idea.title}", sharp minimalist aesthetics, dark mode coding vibe`,
-      headline: idea.title,
-      body: idea.hook || idea.description || '',
-      text: idea.title,
-      order: 1,
-    },
-    ...keyPoints.map((pt: string, idx: number) => ({
-      id: `slide-${idx + 2}`,
-      type: 'text' as const,
-      imagePrompt: `Infographic background for step ${idx + 1}`,
-      headline: `Takeaway ${idx + 1}`,
-      body: pt,
-      text: pt,
-      order: idx + 2,
-    })),
-  ];
-
-  return {
-    slides,
-    caption: `${idea.title}\n\n${idea.hook || ''}\n\n${idea.angle || ''}\n\n${(idea.hashtags || ['#tech', '#programming']).join(' ')}`,
-    hashtags: idea.hashtags || ['#tech', '#programming', '#softwareengineering'],
-    altTexts: slides.map((s) => s.headline),
-    format: platform === 'PINTEREST' ? 'pin' : 'carousel',
-  };
 }
 
 export async function POST(request: NextRequest) {
@@ -228,7 +151,33 @@ export async function POST(request: NextRequest) {
         },
       });
 
-      const promises = targetTitles.map(async (title) => {
+      // Enforce Cloudinary setup before generating slides, images, or reels (text-only posts are exempt)
+      const requiresVisualStorage = targetTitles.some((title) => {
+        const dbIdea = dbIdeas.find((i) => i.title === title) as any;
+        const passedIdea = ideas.find((i: any) => i.title === title);
+        const platform = (dbIdea?.platform || passedIdea?.platform || 'INSTAGRAM') as Platform;
+        const ideaContent = (
+          typeof dbIdea?.content === 'object' && dbIdea.content !== null
+            ? dbIdea.content
+            : {}
+        ) as Record<string, any>;
+        const rawFormat = (
+          passedIdea?.suggestedFormat ||
+          ideaContent?.suggestedFormat ||
+          passedIdea?.content?.suggestedFormat ||
+          dbIdea?.suggestedFormat
+        ) as string | undefined;
+        return isVisualPostFormat(normalizeFormat(rawFormat, platform));
+      });
+
+      if (requiresVisualStorage) {
+        const hasCloudStorage = await hasConnectedCloudStorage(userId);
+        if (!hasCloudStorage) {
+          return NextResponse.json(buildCloudinaryRequiredPayload(), { status: 400 });
+        }
+      }
+
+      const results = await mapWithConcurrency(targetTitles, 2, async (title) => {
         let ideaObj = dbIdeas.find((i) => i.title === title) as any;
         const passedIdea = ideas.find((i: any) => i.title === title);
 
@@ -248,6 +197,8 @@ export async function POST(request: NextRequest) {
                 suggestedFormat: passedIdea.suggestedFormat,
                 hashtags: passedIdea.hashtags,
                 cta: passedIdea.cta,
+                targetAudience: passedIdea.targetAudience,
+                creativeDirection: passedIdea.creativeDirection,
               }) as Prisma.InputJsonValue,
               status: 'SELECTED' as PostStatus,
               selected: true,
@@ -262,71 +213,37 @@ export async function POST(request: NextRequest) {
         const rawFormat = (passedIdea?.suggestedFormat || ideaContent?.suggestedFormat || (ideaObj as any)?.suggestedFormat) as string | undefined;
         const targetFormat = normalizeFormat(rawFormat, platform);
 
-        const prompt = createDraftGenerationPrompt(
+        const aiCreds = await getResolvedAiCredentials(userId);
+
+        // Stage (a): Text draft generation
+        const draftContent = await generateDraftTextStage(
           {
+            id: ideaObj.id,
             title: ideaObj.title,
             description: ideaObj.description,
-            content: ideaContent as Record<string, unknown>,
             platform,
+            content: ideaContent,
           },
           platform,
-          targetFormat
+          targetFormat,
+          aiCreds,
+          userId
         );
 
-        let draftContent: PostContent;
-        try {
-          // 1. Try Composio Gemini first
-          const systemMsg = prompt.find((p) => p.role === 'system')?.content;
-          const userMsg = prompt.find((p) => p.role === 'user')?.content || ideaObj.title;
-          const geminiResponse = await generateGeminiText(userMsg, systemMsg, userId);
+        // Stage (b): Creative direction resolution & user override enforcement
+        const explicitOverride =
+          (typeof body.styleOverrides === 'string' ? body.styleOverrides : undefined) ||
+          (passedIdea?.creativeDirection?.userOverrides as string | undefined);
+        resolveCreativeDirectionStage(ideaContent, draftContent, explicitOverride);
 
-          if (geminiResponse) {
-            draftContent = parseGeneratedDraft(geminiResponse, ideaObj, platform, targetFormat);
-          } else {
-            const response = await generateCompletion(prompt, { temperature: 0.7 });
-            draftContent = parseGeneratedDraft(response, ideaObj, platform, targetFormat);
-          }
-        } catch (genError) {
-          console.warn('Draft generation LLM call failed, using structured fallback:', genError);
-          draftContent = parseGeneratedDraft('', ideaObj, platform, targetFormat);
-        }
+        // Stage (c): Slide image generation (skipped for text-only posts)
+        await generateSlideAssetsStage(draftContent, ideaObj, aiCreds, userId, platform);
 
-        // Generate AI visual images using Composio Google Gemini for each slide
-        if (draftContent.slides && draftContent.slides.length > 0) {
-          draftContent.slides = await Promise.all(
-            draftContent.slides.map(async (slide, idx) => {
-              const headline = slide.headline || (idx === 0 ? ideaObj.title : `Takeaway ${idx + 1}`);
-              const take = slide.body || slide.text || '';
-
-              // Try Composio Google Gemini image generation
-              let aiImageUrl: string | null = null;
-              try {
-                aiImageUrl = await generateSlideImage(
-                  {
-                    factLine: headline,
-                    takeLine: take,
-                    slideNumber: idx + 1,
-                    totalSlides: draftContent.slides.length,
-                  },
-                  userId,
-                  '4:5'
-                );
-              } catch (imgErr) {
-                console.warn(`[Drafts] Composio Gemini slide image error for slide ${idx + 1}:`, imgErr);
-              }
-
-              return {
-                ...slide,
-                imageUrl: aiImageUrl || buildSlideOgImageUrl({
-                  headline,
-                  take,
-                  slideNumber: idx + 1,
-                  totalSlides: draftContent.slides.length,
-                  handle: '@regardless.ai',
-                }),
-              };
-            })
-          );
+        if (targetFormat === 'video') {
+          draftContent.assetStatus = {
+            ...(draftContent.assetStatus || {}),
+            reel: { status: 'queued', updatedAt: new Date().toISOString() },
+          };
         }
 
         const post = await prisma.post.create({
@@ -348,38 +265,23 @@ export async function POST(request: NextRequest) {
           include: { versions: true },
         });
 
-        // If targetFormat is video / reel, create short video via Composio Gemini and store locally!
+        // Associate any uploaded slide StorageAsset rows with the created post
+        const slideUrls = (draftContent.slides || [])
+          .map((s) => s.imageUrl)
+          .filter((u): u is string => Boolean(u));
+        if (slideUrls.length > 0) {
+          await linkStorageAssetsToPost(userId, post.id, slideUrls);
+        }
+
+        // Stage (d): Background reel render (queued -> rendering -> ready | failed)
         if (targetFormat === 'video') {
-          try {
-            const keyPoints = Array.isArray(ideaContent.keyPoints) ? ideaContent.keyPoints : [];
-            const reelResult = await generateReelWithGemini(
-              post.id,
-              ideaObj.title,
-              keyPoints,
-              userId,
-              draftContent.reel
-            );
-            draftContent.reel = {
-              durationSeconds: reelResult.durationSeconds,
-              videoUrl: reelResult.videoUrl,
-              localFilePath: reelResult.localFilePath,
-              scenes: reelResult.scenes || [],
-              scriptOverview: draftContent.reel?.scriptOverview || `Direct technical breakdown of ${ideaObj.title}`,
-            };
-            if (draftContent.slides?.[0]) {
-              draftContent.slides[0].imageUrl = reelResult.posterUrl;
-            }
-            await prisma.post.update({
-              where: { id: post.id },
-              data: { content: draftContent as unknown as Prisma.InputJsonValue },
-            });
-            await prisma.postVersion.updateMany({
-              where: { postId: post.id, version: 1 },
-              data: { content: draftContent as unknown as Prisma.InputJsonValue },
-            });
-          } catch (reelErr) {
-            console.error('[Reel] Generation error for post:', post.id, reelErr);
-          }
+          startBackgroundReelRenderStage(
+            post.id,
+            { title: ideaObj.title, content: ideaContent },
+            draftContent,
+            aiCreds,
+            userId
+          );
         }
 
         await prisma.idea.update({
@@ -390,7 +292,6 @@ export async function POST(request: NextRequest) {
         return post;
       });
 
-      const results = await Promise.all(promises);
       const createdPosts = results.filter(Boolean);
 
       return NextResponse.json({ success: true, posts: createdPosts, count: createdPosts.length });
@@ -401,6 +302,22 @@ export async function POST(request: NextRequest) {
 
     if (!platform || !title || !content) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
+    }
+
+    const parsedDirectContent = (typeof content === 'object' && content !== null ? content : {}) as Partial<PostContent>;
+    const directHasImages =
+      Array.isArray(parsedDirectContent.slides) &&
+      parsedDirectContent.slides.some((s) => Boolean(s?.imageUrl));
+    const directIsVisual =
+      isVisualPostFormat(parsedDirectContent.format || 'text') ||
+      directHasImages ||
+      Boolean(parsedDirectContent.reel);
+
+    if (directIsVisual) {
+      const hasCloudStorage = await hasConnectedCloudStorage(userId);
+      if (!hasCloudStorage) {
+        return NextResponse.json(buildCloudinaryRequiredPayload(), { status: 400 });
+      }
     }
 
     const post = await prisma.post.create({
@@ -551,10 +468,12 @@ export async function PATCH(request: NextRequest) {
 
       let draftContent: PostContent;
       try {
-        const systemMsg = prompt.find((p) => p.role === 'system')?.content;
-        const userMsg = prompt.find((p) => p.role === 'user')?.content || idea.title;
-        const geminiText = await generateGeminiText(userMsg, systemMsg, userId);
-        const response = geminiText || (await generateCompletion(prompt));
+        const aiCreds = await getResolvedAiCredentials(userId);
+        const response = await generateTextWithRouting(prompt, aiCreds, {
+          userId,
+          purpose: 'draft',
+          temperature: 0.7,
+        });
         draftContent = parseGeneratedDraft(response, idea as any, platform || post.platform, 'carousel');
       } catch {
         draftContent = parseGeneratedDraft('', idea as any, platform || post.platform, 'carousel');
@@ -584,9 +503,15 @@ export async function PATCH(request: NextRequest) {
         return NextResponse.json({ error: 'Feedback required for revision' }, { status: 400 });
       }
 
+      const aiCreds = await getResolvedAiCredentials(userId);
       const prompt = createRevisionPrompt(post.content as unknown as Record<string, unknown>, feedback, post.platform);
-      const response = await generateCompletion(prompt);
-      const revisedContent = JSON.parse(response) as PostContent;
+      const response = await generateTextWithRouting(prompt, aiCreds, {
+        userId,
+        purpose: 'draft',
+        temperature: 0.7,
+      });
+      const jsonMatch = response.match(/\{[\s\S]*\}/);
+      const revisedContent = JSON.parse(jsonMatch ? jsonMatch[0] : response) as PostContent;
 
       const newVersion = post.currentVersion + 1;
       const updatedPost = await prisma.post.update({
@@ -706,12 +631,19 @@ export async function PATCH(request: NextRequest) {
       const { comment, feedback: reqFeedback } = body;
       const userPrompt = comment || reqFeedback || '';
       const currentContent = (post.content || {}) as unknown as PostContent;
+      const inferredDirection = inferBrandAndMoodDirection(
+        post.title,
+        currentContent.creativeDirection
+      );
+      const voiceGuidance =
+        inferredDirection.copyVoice ||
+        `Match the subject and mood (${inferredDirection.tone})${inferredDirection.brandInspiration ? `, inspired by ${inferredDirection.brandInspiration}` : ''}.`;
 
       const prompt: import('@/lib/ollama').OllamaMessage[] = [
         {
           role: 'system',
-          content: `You are an expert social media copywriter for a tech, coding, and finance platform on ${post.platform}.
-Your brand voice is sarcastic, opinionated, no-filter, and witty.
+          content: `You are an expert social media copywriter crafting a ${post.platform} caption.
+Brand & editorial voice: ${voiceGuidance}
 Write an engaging, high-converting caption with 6-10 relevant hashtags for this post.
 
 ${userPrompt ? `User specific instruction/comment: "${userPrompt}"` : ''}
@@ -734,10 +666,13 @@ Slides Context: ${JSON.stringify(currentContent.slides?.map((s) => ({ headline: 
       let generatedHashtags = currentContent.hashtags;
 
       try {
-        const systemMsg = prompt.find((p) => p.role === 'system')?.content;
-        const userMsg = prompt.find((p) => p.role === 'user')?.content || post.title;
-        const geminiText = await generateGeminiText(userMsg, systemMsg, userId);
-        const response = geminiText || (await generateCompletion(prompt, { temperature: 0.8 }));
+        const aiCreds = await getResolvedAiCredentials(userId);
+        const response = await generateTextWithRouting(prompt, aiCreds, {
+          userId,
+          purpose: 'draft',
+          temperature: 0.8,
+        });
+
         const jsonMatch = response.match(/\{[\s\S]*\}/);
         if (jsonMatch) {
           const parsed = JSON.parse(jsonMatch[0]);
@@ -772,6 +707,97 @@ Slides Context: ${JSON.stringify(currentContent.slides?.map((s) => ({ headline: 
       });
 
       return NextResponse.json({ success: true, post: updatedPost, content: updatedContent });
+    }
+
+    if (action === 'update_creative_direction') {
+      const currentContent = (post.content || {}) as unknown as PostContent;
+      const incomingDirection = body.creativeDirection || {};
+      const resolvedDirection = parseCreativeDirection(
+        incomingDirection,
+        typeof body.userOverrides === 'string'
+          ? body.userOverrides
+          : incomingDirection?.userOverrides
+      );
+
+      const updatedContent: PostContent = {
+        ...currentContent,
+        creativeDirection: resolvedDirection,
+      };
+
+      const newVersion = post.currentVersion + 1;
+      const updatedPost = await prisma.post.update({
+        where: { id: postId },
+        data: {
+          content: updatedContent as unknown as Prisma.InputJsonValue,
+          currentVersion: newVersion,
+          versions: {
+            create: {
+              version: newVersion,
+              content: updatedContent as unknown as Prisma.InputJsonValue,
+              feedback: 'Updated creative direction',
+            },
+          },
+        },
+        include: { versions: true, idea: true },
+      });
+
+      return NextResponse.json({
+        success: true,
+        post: { ...updatedPost, ideaTitle: updatedPost.idea?.title || updatedPost.title },
+        content: updatedContent,
+      });
+    }
+
+    if (action === 'regenerate_reel') {
+      const currentContent = (post.content || {}) as unknown as PostContent;
+      if (currentContent.format !== 'video' && !currentContent.reel) {
+        return NextResponse.json({ error: 'Post is not a video/reel draft' }, { status: 400 });
+      }
+
+      const hasCloudStorage = await hasConnectedCloudStorage(userId);
+      if (!hasCloudStorage) {
+        return NextResponse.json(buildCloudinaryRequiredPayload(), { status: 400 });
+      }
+
+      const aiCreds = await getResolvedAiCredentials(userId);
+      const updatedDirection = body.creativeDirection
+        ? parseCreativeDirection(body.creativeDirection)
+        : parseCreativeDirection(currentContent.creativeDirection);
+
+      const queuedContent: PostContent = {
+        ...currentContent,
+        creativeDirection: updatedDirection,
+        assetStatus: {
+          ...(currentContent.assetStatus || {}),
+          reel: { status: 'queued', updatedAt: new Date().toISOString() },
+        },
+      };
+
+      const updatedPost = await prisma.post.update({
+        where: { id: postId },
+        data: { content: queuedContent as unknown as Prisma.InputJsonValue },
+        include: { versions: true, idea: true },
+      });
+
+      const ideaContent = (
+        post.idea && typeof post.idea.content === 'object' && post.idea.content !== null
+          ? post.idea.content
+          : {}
+      ) as Record<string, unknown>;
+
+      startBackgroundReelRenderStage(
+        post.id,
+        { title: post.title, content: ideaContent },
+        queuedContent,
+        aiCreds,
+        userId
+      );
+
+      return NextResponse.json({
+        success: true,
+        post: { ...updatedPost, ideaTitle: updatedPost.idea?.title || updatedPost.title },
+        content: queuedContent,
+      });
     }
 
     return NextResponse.json({ error: 'Invalid action' }, { status: 400 });
