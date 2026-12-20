@@ -16,11 +16,36 @@ import { RoutingOption } from './ai/RoutingOption';
 import { SaveBar } from './ai/SaveBar';
 import { useToast } from '@/hooks/use-toast';
 import {
+  AiProviderId,
   ReelProvider,
   SlideProvider,
   TextProvider,
   UserAiConfigResponse,
 } from '@/lib/ai-config';
+
+const DEFAULT_GEMINI_TEXT_MODEL = 'gemini-3.5-flash-lite';
+const DEFAULT_GEMINI_DRAFT_MODEL = 'gemini-3.5-flash-lite';
+const DEFAULT_GEMINI_IMAGE_MODEL = 'gemini-nano-banana-2.1';
+
+const FALLBACK_GEMINI_TEXT_OPTIONS = [
+  { value: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite' },
+  { value: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (Thinking)' },
+  { value: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash (Thinking)' },
+  { value: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite' },
+  { value: 'gemini-3-flash-preview', label: 'Gemini 3 Flash (Thinking)' },
+  { value: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite' },
+];
+
+const FALLBACK_GEMINI_IMAGE_OPTIONS = [
+  { value: 'gemini-nano-banana-2.1', label: 'Nano Banana 2.1' },
+  { value: 'gemini-3.1-flash-image', label: 'Nano Banana 2 — Gemini 3.1 Flash Image' },
+  {
+    value: 'gemini-3.1-flash-lite-image',
+    label: 'Nano Banana 2 Lite — Gemini 3.1 Flash-Lite Image',
+  },
+  { value: 'gemini-3-pro-image', label: 'Nano Banana Pro — Gemini 3 Pro Image' },
+  { value: 'gemini-2.5-flash-image', label: 'Nano Banana — Gemini 2.5 Flash Image' },
+];
 
 export const OLLAMA_CLOUD_MODELS = [
   { value: 'gemma4:31b', label: 'Gemma 4 (31B parameter)' },
@@ -38,13 +63,27 @@ export function AiProvidersTab() {
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
 
-  // Connection states
+  // Google Gemini (Direct) states
+  const [geminiConnected, setGeminiConnected] = useState(false);
+  const [geminiMaskedKey, setGeminiMaskedKey] = useState<string | null>(null);
+  const [geminiKey, setGeminiKey] = useState('');
+  const [geminiTextModel, setGeminiTextModel] = useState(DEFAULT_GEMINI_TEXT_MODEL);
+  const [geminiDraftModel, setGeminiDraftModel] = useState(DEFAULT_GEMINI_DRAFT_MODEL);
+  const [geminiImageModel, setGeminiImageModel] = useState(DEFAULT_GEMINI_IMAGE_MODEL);
+  const [geminiTextModels, setGeminiTextModels] = useState(FALLBACK_GEMINI_TEXT_OPTIONS);
+  const [geminiImageModels, setGeminiImageModels] = useState(FALLBACK_GEMINI_IMAGE_OPTIONS);
+  const [loadingGeminiModels, setLoadingGeminiModels] = useState(false);
+  const [geminiModelsMeta, setGeminiModelsMeta] = useState<string | null>(null);
+  const [geminiModelsError, setGeminiModelsError] = useState<string | null>(null);
+
+  // Ollama Cloud states
   const [ollamaConnected, setOllamaConnected] = useState(false);
   const [ollamaMaskedKey, setOllamaMaskedKey] = useState<string | null>(null);
   const [ollamaKey, setOllamaKey] = useState('');
   const [ollamaBaseUrl, setOllamaBaseUrl] = useState('https://api.ollama.com');
   const [ollamaModel, setOllamaModel] = useState('gemma4:31b');
 
+  // Higgsfield & Composio states
   const [hfConnected, setHfConnected] = useState(false);
   const [hfMaskedKey, setHfMaskedKey] = useState<string | null>(null);
   const [hfKey, setHfKey] = useState('');
@@ -65,39 +104,95 @@ export function AiProvidersTab() {
     textProvider: 'auto' as TextProvider,
     ollamaBaseUrl: 'https://api.ollama.com',
     ollamaModel: 'gemma4:31b',
+    geminiTextModel: DEFAULT_GEMINI_TEXT_MODEL,
+    geminiDraftModel: DEFAULT_GEMINI_DRAFT_MODEL,
+    geminiImageModel: DEFAULT_GEMINI_IMAGE_MODEL,
   });
 
   const [isDirty, setIsDirty] = useState(false);
   const [savingRouting, setSavingRouting] = useState(false);
 
   // Single provider open state (one at a time)
-  const [openProvider, setOpenProvider] = useState<'ollama' | 'higgsfield' | 'composio' | null>(
-    'ollama'
-  );
+  const [openProvider, setOpenProvider] = useState<AiProviderId | null>('gemini');
 
   // Testing & Saving states per provider
-  const [testingProvider, setTestingProvider] = useState<'ollama' | 'higgsfield' | 'composio' | null>(
-    null
-  );
-  const [savingKeyProvider, setSavingKeyProvider] = useState<
-    'ollama' | 'higgsfield' | 'composio' | null
-  >(null);
-  const [disconnectingProvider, setDisconnectingProvider] = useState<
-    'ollama' | 'higgsfield' | 'composio' | null
-  >(null);
+  const [testingProvider, setTestingProvider] = useState<AiProviderId | null>(null);
+  const [savingKeyProvider, setSavingKeyProvider] = useState<AiProviderId | null>(null);
+  const [disconnectingProvider, setDisconnectingProvider] = useState<AiProviderId | null>(null);
 
+  const [testResultGemini, setTestResultGemini] = useState<{
+    success: boolean;
+    warning?: boolean;
+    message: string;
+  } | null>(null);
   const [testResultOllama, setTestResultOllama] = useState<{
     success: boolean;
+    warning?: boolean;
     message: string;
   } | null>(null);
   const [testResultHf, setTestResultHf] = useState<{
     success: boolean;
+    warning?: boolean;
     message: string;
   } | null>(null);
   const [testResultComposio, setTestResultComposio] = useState<{
     success: boolean;
+    warning?: boolean;
     message: string;
   } | null>(null);
+
+  const applyGeminiCatalog = useCallback((catalog: any) => {
+    if (!catalog) return;
+    const nextText = Array.isArray(catalog.textModels) && catalog.textModels.length > 0
+      ? catalog.textModels
+      : FALLBACK_GEMINI_TEXT_OPTIONS;
+    const pinnedFlashLite25 = FALLBACK_GEMINI_TEXT_OPTIONS.find(
+      (opt) => opt.value === 'gemini-2.5-flash-lite'
+    );
+    const mergedText =
+      pinnedFlashLite25 &&
+      !nextText.some((opt: { value: string }) => opt.value === pinnedFlashLite25.value)
+        ? [...nextText, pinnedFlashLite25]
+        : nextText;
+    const nextImage = Array.isArray(catalog.imageModels) && catalog.imageModels.length > 0
+      ? catalog.imageModels
+      : FALLBACK_GEMINI_IMAGE_OPTIONS;
+
+    setGeminiTextModels(mergedText);
+    setGeminiImageModels(nextImage);
+    setGeminiModelsMeta(
+      `${mergedText.length} text · ${nextImage.length} image models loaded (${catalog.cached ? 'cached' : 'live'})`
+    );
+    setGeminiModelsError(null);
+  }, []);
+
+  const fetchGeminiModels = useCallback(
+    async (opts?: { apiKey?: string; refresh?: boolean }) => {
+      setLoadingGeminiModels(true);
+      setGeminiModelsError(null);
+      try {
+        const res = await fetch('/api/settings/ai/gemini/models', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            apiKey: opts?.apiKey?.trim() || undefined,
+            refresh: Boolean(opts?.refresh),
+          }),
+        });
+        const data = await res.json();
+        if (res.ok && data.success) {
+          applyGeminiCatalog(data);
+        } else {
+          setGeminiModelsError(data.error || 'Could not load Gemini models from Google.');
+        }
+      } catch (err: any) {
+        setGeminiModelsError(err?.message || 'Failed to reach Google Gemini models endpoint.');
+      } finally {
+        setLoadingGeminiModels(false);
+      }
+    },
+    [applyGeminiCatalog]
+  );
 
   // Check dirty state against saved baseline
   const checkDirty = useCallback(
@@ -106,7 +201,10 @@ export function AiProvidersTab() {
       sProvider: SlideProvider,
       tProvider: TextProvider,
       bUrl: string,
-      mod: string
+      mod: string,
+      gText: string = geminiTextModel,
+      gDraft: string = geminiDraftModel,
+      gImage: string = geminiImageModel
     ) => {
       const saved = savedStateRef.current;
       const dirty =
@@ -114,10 +212,13 @@ export function AiProvidersTab() {
         sProvider !== saved.slideProvider ||
         tProvider !== saved.textProvider ||
         bUrl !== saved.ollamaBaseUrl ||
-        mod !== saved.ollamaModel;
+        mod !== saved.ollamaModel ||
+        gText !== saved.geminiTextModel ||
+        gDraft !== saved.geminiDraftModel ||
+        gImage !== saved.geminiImageModel;
       setIsDirty(dirty);
     },
-    []
+    [geminiTextModel, geminiDraftModel, geminiImageModel]
   );
 
   // Fetch initial config from server
@@ -132,9 +233,19 @@ export function AiProvidersTab() {
       const data: { config: UserAiConfigResponse } = await res.json();
       const cfg = data.config;
 
-      const isOllamaConn = Boolean(cfg.ollama.connected && cfg.ollama.hasKey);
-      const isHfConn = Boolean(cfg.higgsfield.connected && cfg.higgsfield.hasKey);
-      const isCompConn = Boolean(cfg.composio.connected && cfg.composio.hasKey);
+      const isGeminiConn = Boolean(cfg.gemini?.connected && cfg.gemini?.hasKey);
+      const isOllamaConn = Boolean(cfg.ollama?.connected && cfg.ollama?.hasKey);
+      const isHfConn = Boolean(cfg.higgsfield?.connected && cfg.higgsfield?.hasKey);
+      const isCompConn = Boolean(cfg.composio?.connected && cfg.composio?.hasKey);
+
+      setGeminiConnected(isGeminiConn);
+      setGeminiMaskedKey(cfg.gemini?.apiKeyMasked || null);
+      const gText = cfg.gemini?.textModel || cfg.gemini?.model || DEFAULT_GEMINI_TEXT_MODEL;
+      const gDraft = cfg.gemini?.draftModel || gText || DEFAULT_GEMINI_DRAFT_MODEL;
+      const gImage = cfg.gemini?.imageModel || DEFAULT_GEMINI_IMAGE_MODEL;
+      setGeminiTextModel(gText);
+      setGeminiDraftModel(gDraft);
+      setGeminiImageModel(gImage);
 
       setOllamaConnected(isOllamaConn);
       setOllamaMaskedKey(cfg.ollama.apiKeyMasked || null);
@@ -163,7 +274,10 @@ export function AiProvidersTab() {
         fallbackNeeded = true;
       }
 
-      if (rSlide === 'composio_gemini' && !isCompConn) {
+      if (rSlide === 'gemini' && !isGeminiConn) {
+        rSlide = 'og_typography';
+        fallbackNeeded = true;
+      } else if (rSlide === 'composio_gemini' && !isCompConn) {
         rSlide = 'og_typography';
         fallbackNeeded = true;
       } else if (rSlide === 'higgsfield' && !isHfConn) {
@@ -171,7 +285,10 @@ export function AiProvidersTab() {
         fallbackNeeded = true;
       }
 
-      if (rText === 'ollama' && !isOllamaConn) {
+      if (rText === 'gemini' && !isGeminiConn) {
+        rText = 'auto';
+        fallbackNeeded = true;
+      } else if (rText === 'ollama' && !isOllamaConn) {
         rText = 'auto';
         fallbackNeeded = true;
       } else if (rText === 'composio_gemini' && !isCompConn) {
@@ -189,23 +306,28 @@ export function AiProvidersTab() {
         textProvider: rText,
         ollamaBaseUrl: bUrl,
         ollamaModel: mod,
+        geminiTextModel: gText,
+        geminiDraftModel: gDraft,
+        geminiImageModel: gImage,
       };
 
-      if (fallbackNeeded) {
-        setIsDirty(true);
-      } else {
-        setIsDirty(false);
-      }
+      setIsDirty(fallbackNeeded);
 
-      // Default open row: first connected, otherwise 'ollama'
-      if (isOllamaConn) {
+      // Default open row: first connected, otherwise 'gemini'
+      if (isGeminiConn) {
+        setOpenProvider('gemini');
+      } else if (isOllamaConn) {
         setOpenProvider('ollama');
       } else if (isHfConn) {
         setOpenProvider('higgsfield');
       } else if (isCompConn) {
         setOpenProvider('composio');
       } else {
-        setOpenProvider('ollama');
+        setOpenProvider('gemini');
+      }
+
+      if (isGeminiConn) {
+        void fetchGeminiModels();
       }
     } catch (err: any) {
       console.error('Fetch AI settings error:', err);
@@ -213,7 +335,7 @@ export function AiProvidersTab() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [fetchGeminiModels]);
 
   useEffect(() => {
     fetchConfig();
@@ -232,15 +354,21 @@ export function AiProvidersTab() {
   }, [isDirty]);
 
   // Test provider connection
-  const handleTestProvider = async (provider: 'ollama' | 'higgsfield' | 'composio') => {
+  const handleTestProvider = async (provider: AiProviderId) => {
     setTestingProvider(provider);
+    if (provider === 'gemini') setTestResultGemini(null);
     if (provider === 'ollama') setTestResultOllama(null);
     if (provider === 'higgsfield') setTestResultHf(null);
     if (provider === 'composio') setTestResultComposio(null);
 
     try {
       const payload: Record<string, any> = { provider };
-      if (provider === 'ollama') {
+      if (provider === 'gemini') {
+        payload.apiKey = geminiKey.trim() || undefined;
+        payload.textModel = geminiTextModel.trim() || undefined;
+        payload.draftModel = geminiDraftModel.trim() || undefined;
+        payload.imageModel = geminiImageModel.trim() || undefined;
+      } else if (provider === 'ollama') {
         payload.apiKey = ollamaKey.trim() || undefined;
         payload.baseUrl = ollamaBaseUrl.trim() || undefined;
         payload.model = ollamaModel.trim() || undefined;
@@ -260,15 +388,28 @@ export function AiProvidersTab() {
 
       const result = {
         success: Boolean(data.success),
-        message: data.success ? 'Connection OK' : data.message || 'Connection failed',
+        warning: Boolean(data.warning),
+        message: data.success
+          ? data.message || 'Connection OK'
+          : data.message || 'Connection failed',
       };
 
+      if (provider === 'gemini') {
+        setTestResultGemini(result);
+        if (data.models) {
+          applyGeminiCatalog(data.models);
+        }
+      }
       if (provider === 'ollama') setTestResultOllama(result);
       if (provider === 'higgsfield') setTestResultHf(result);
       if (provider === 'composio') setTestResultComposio(result);
 
       if (data.success && data.config) {
-        if (provider === 'ollama') {
+        if (provider === 'gemini') {
+          setGeminiConnected(true);
+          setGeminiMaskedKey(data.config.gemini?.apiKeyMasked || null);
+          setGeminiKey('');
+        } else if (provider === 'ollama') {
           setOllamaConnected(true);
           setOllamaMaskedKey(data.config.ollama.apiKeyMasked || null);
           setOllamaKey('');
@@ -282,8 +423,9 @@ export function AiProvidersTab() {
           setComposioKey('');
         }
       }
-    } catch (err: any) {
+    } catch {
       const fail = { success: false, message: 'Connection test failed' };
+      if (provider === 'gemini') setTestResultGemini(fail);
       if (provider === 'ollama') setTestResultOllama(fail);
       if (provider === 'higgsfield') setTestResultHf(fail);
       if (provider === 'composio') setTestResultComposio(fail);
@@ -293,10 +435,12 @@ export function AiProvidersTab() {
   };
 
   // Save single provider key
-  const handleSaveKey = async (provider: 'ollama' | 'higgsfield' | 'composio') => {
+  const handleSaveKey = async (provider: AiProviderId) => {
     setSavingKeyProvider(provider);
     const providerName =
-      provider === 'ollama'
+      provider === 'gemini'
+        ? 'Google Gemini (Direct)'
+        : provider === 'ollama'
         ? 'Ollama Cloud'
         : provider === 'higgsfield'
         ? 'Higgsfield AI'
@@ -304,7 +448,21 @@ export function AiProvidersTab() {
 
     try {
       const payload: Record<string, any> = {};
-      if (provider === 'ollama') {
+      if (provider === 'gemini') {
+        if (!geminiKey.trim() && !geminiConnected) {
+          toast({
+            title: 'Key required',
+            description: 'Paste a Google Gemini API key first.',
+            variant: 'destructive',
+          });
+          setSavingKeyProvider(null);
+          return;
+        }
+        if (geminiKey.trim()) payload.geminiApiKey = geminiKey.trim();
+        payload.geminiTextModel = geminiTextModel.trim();
+        payload.geminiDraftModel = geminiDraftModel.trim();
+        payload.geminiImageModel = geminiImageModel.trim();
+      } else if (provider === 'ollama') {
         if (!ollamaKey.trim() && !ollamaConnected) {
           toast({
             title: 'Key required',
@@ -354,7 +512,17 @@ export function AiProvidersTab() {
           description: `${providerName} key saved`,
         });
 
-        if (provider === 'ollama') {
+        if (provider === 'gemini') {
+          const freshKey = geminiKey.trim();
+          setGeminiConnected(true);
+          setGeminiMaskedKey(data.config.gemini?.apiKeyMasked || null);
+          setGeminiKey('');
+          setTestResultGemini(null);
+          savedStateRef.current.geminiTextModel = geminiTextModel;
+          savedStateRef.current.geminiDraftModel = geminiDraftModel;
+          savedStateRef.current.geminiImageModel = geminiImageModel;
+          void fetchGeminiModels({ apiKey: freshKey || undefined, refresh: true });
+        } else if (provider === 'ollama') {
           setOllamaConnected(true);
           setOllamaMaskedKey(data.config.ollama.apiKeyMasked || null);
           setOllamaKey('');
@@ -389,9 +557,11 @@ export function AiProvidersTab() {
   };
 
   // Disconnect single provider
-  const handleDisconnect = async (provider: 'ollama' | 'higgsfield' | 'composio') => {
+  const handleDisconnect = async (provider: AiProviderId) => {
     const providerName =
-      provider === 'ollama'
+      provider === 'gemini'
+        ? 'Google Gemini (Direct)'
+        : provider === 'ollama'
         ? 'Ollama Cloud'
         : provider === 'higgsfield'
         ? 'Higgsfield AI'
@@ -410,7 +580,14 @@ export function AiProvidersTab() {
           description: `${providerName} disconnected`,
         });
 
-        if (provider === 'ollama') {
+        if (provider === 'gemini') {
+          setGeminiConnected(false);
+          setGeminiMaskedKey(null);
+          setGeminiKey('');
+          setTestResultGemini(null);
+          setGeminiModelsMeta(null);
+          setGeminiModelsError(null);
+        } else if (provider === 'ollama') {
           setOllamaConnected(false);
           setOllamaMaskedKey(null);
           setOllamaKey('');
@@ -433,6 +610,10 @@ export function AiProvidersTab() {
         let newText = textProvider;
         let changed = false;
 
+        if (provider === 'gemini' && newReel === 'gemini') {
+          newReel = 'local_motion';
+          changed = true;
+        }
         if (provider === 'higgsfield' && newReel === 'higgsfield') {
           newReel = 'local_motion';
           changed = true;
@@ -442,6 +623,10 @@ export function AiProvidersTab() {
           changed = true;
         }
 
+        if (provider === 'gemini' && newSlide === 'gemini') {
+          newSlide = 'og_typography';
+          changed = true;
+        }
         if (provider === 'composio' && newSlide === 'composio_gemini') {
           newSlide = 'og_typography';
           changed = true;
@@ -451,6 +636,10 @@ export function AiProvidersTab() {
           changed = true;
         }
 
+        if (provider === 'gemini' && newText === 'gemini') {
+          newText = 'auto';
+          changed = true;
+        }
         if (provider === 'ollama' && newText === 'ollama') {
           newText = 'auto';
           changed = true;
@@ -494,6 +683,9 @@ export function AiProvidersTab() {
         textProvider,
         ollamaBaseUrl: ollamaBaseUrl.trim(),
         ollamaModel: ollamaModel.trim(),
+        geminiTextModel: geminiTextModel.trim(),
+        geminiDraftModel: geminiDraftModel.trim(),
+        geminiImageModel: geminiImageModel.trim(),
       };
 
       const res = await fetch('/api/settings/ai', {
@@ -515,6 +707,9 @@ export function AiProvidersTab() {
           textProvider,
           ollamaBaseUrl,
           ollamaModel,
+          geminiTextModel,
+          geminiDraftModel,
+          geminiImageModel,
         };
         setIsDirty(false);
       } else {
@@ -543,12 +738,15 @@ export function AiProvidersTab() {
     setTextProvider(saved.textProvider);
     setOllamaBaseUrl(saved.ollamaBaseUrl);
     setOllamaModel(saved.ollamaModel);
+    setGeminiTextModel(saved.geminiTextModel);
+    setGeminiDraftModel(saved.geminiDraftModel);
+    setGeminiImageModel(saved.geminiImageModel);
     setIsDirty(false);
   };
 
   // Locked routing option click handler
   const handleLockedOptionClick = (
-    neededProvider: 'ollama' | 'higgsfield' | 'composio',
+    neededProvider: AiProviderId,
     neededProviderName: string
   ) => {
     setOpenProvider(neededProvider);
@@ -562,9 +760,14 @@ export function AiProvidersTab() {
     }, 50);
   };
 
-  const connectedCount = [ollamaConnected, hfConnected, composioConnected].filter(Boolean).length;
+  const connectedCount = [
+    geminiConnected,
+    ollamaConnected,
+    hfConnected,
+    composioConnected,
+  ].filter(Boolean).length;
 
-  // Loading skeleton state (plain bordered skeleton boxes, no shimmer gradient)
+  // Loading skeleton state
   if (loading) {
     return (
       <div className="space-y-4">
@@ -575,7 +778,7 @@ export function AiProvidersTab() {
           </div>
           <div className="h-8 w-32 border-2 border-border bg-card" />
         </div>
-        {[1, 2, 3].map((i) => (
+        {[1, 2, 3, 4].map((i) => (
           <div key={i} className="h-20 border-2 border-border bg-card" />
         ))}
         <div className="h-48 border-2 border-border bg-card mt-8" />
@@ -617,16 +820,13 @@ export function AiProvidersTab() {
         </div>
 
         <div className="flex items-center gap-3.5 flex-wrap">
-          {/* 3-segment meter */}
-          <Meter connectedCount={connectedCount} />
+          <Meter connectedCount={connectedCount} total={4} />
 
-          {/* Status count tag */}
           <StatusTag
-            label={`${connectedCount} of 3 connected`}
+            label={`${connectedCount} of 4 connected`}
             variant={connectedCount > 0 ? 'on' : 'off'}
           />
 
-          {/* Small secondary Refresh button */}
           <button
             type="button"
             onClick={fetchConfig}
@@ -640,6 +840,96 @@ export function AiProvidersTab() {
 
       {/* 2. Provider rows (one open at a time) */}
       <div className="space-y-4">
+        {/* Google Gemini (Direct) */}
+        <ProviderRow
+          id="gemini"
+          name="Google Gemini (Direct)"
+          desc="Direct Gemini API key with live Google model discovery per task"
+          tags={['Chat & Thinking', 'Drafting', 'Slide Images']}
+          connected={geminiConnected}
+          isOpen={openProvider === 'gemini'}
+          onToggle={() =>
+            setOpenProvider(openProvider === 'gemini' ? null : 'gemini')
+          }
+          maskedKey={geminiMaskedKey}
+          keyInput={geminiKey}
+          onKeyInputChange={setGeminiKey}
+          keyLabel="Google Gemini API key"
+          keyPlaceholder={
+            geminiConnected
+              ? 'Paste a new key to replace the active one'
+              : 'AIza...'
+          }
+          docsUrl="https://aistudio.google.com/apikey"
+          docsUrlLabel="aistudio.google.com/apikey"
+          steps={[
+            'Open Google AI Studio and sign in with your Google account.',
+            'Click Create API key (Free Tier needs no billing card for Flash models).',
+            'Paste your key here and click Test connection to fetch live models.',
+            'Choose different Gemini models below for Chat, Drafting, and Slides.',
+          ]}
+          geminiTextModel={geminiTextModel}
+          onGeminiTextModelChange={(val) => {
+            setGeminiTextModel(val);
+            checkDirty(
+              reelProvider,
+              slideProvider,
+              textProvider,
+              ollamaBaseUrl,
+              ollamaModel,
+              val,
+              geminiDraftModel,
+              geminiImageModel
+            );
+          }}
+          geminiDraftModel={geminiDraftModel}
+          onGeminiDraftModelChange={(val) => {
+            setGeminiDraftModel(val);
+            checkDirty(
+              reelProvider,
+              slideProvider,
+              textProvider,
+              ollamaBaseUrl,
+              ollamaModel,
+              geminiTextModel,
+              val,
+              geminiImageModel
+            );
+          }}
+          geminiImageModel={geminiImageModel}
+          onGeminiImageModelChange={(val) => {
+            setGeminiImageModel(val);
+            checkDirty(
+              reelProvider,
+              slideProvider,
+              textProvider,
+              ollamaBaseUrl,
+              ollamaModel,
+              geminiTextModel,
+              geminiDraftModel,
+              val
+            );
+          }}
+          geminiTextModelOptions={geminiTextModels}
+          geminiImageModelOptions={geminiImageModels}
+          loadingModels={loadingGeminiModels}
+          modelsMetaText={geminiModelsMeta}
+          modelsError={geminiModelsError}
+          onRefreshModels={() =>
+            fetchGeminiModels({
+              apiKey: geminiKey.trim() || undefined,
+              refresh: true,
+            })
+          }
+          onTest={() => handleTestProvider('gemini')}
+          testing={testingProvider === 'gemini'}
+          testResult={testResultGemini}
+          onSaveKey={() => handleSaveKey('gemini')}
+          savingKey={savingKeyProvider === 'gemini'}
+          onDisconnect={() => handleDisconnect('gemini')}
+          disconnecting={disconnectingProvider === 'gemini'}
+        />
+
         {/* Ollama Cloud */}
         <ProviderRow
           id="ollama"
@@ -775,10 +1065,25 @@ export function AiProvidersTab() {
             <span>Reels and video engine</span>
           </h3>
           <div
-            className="grid grid-cols-1 md:grid-cols-3 gap-4"
+            className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4"
             role="radiogroup"
             aria-label="Reels and video engine"
           >
+            <RoutingOption
+              id="v0"
+              name="Google Gemini Omni"
+              tag="gemini-omni-1.2-flash"
+              desc="Direct Google AI Studio video generation via Gemini Omni 1.2 Flash."
+              isReady={geminiConnected}
+              isSelected={reelProvider === 'gemini'}
+              isLocked={!geminiConnected}
+              onSelect={() => {
+                setReelProvider('gemini');
+                checkDirty('gemini', slideProvider, textProvider, ollamaBaseUrl, ollamaModel);
+              }}
+              onLockedClick={() => handleLockedOptionClick('gemini', 'Google Gemini')}
+            />
+
             <RoutingOption
               id="v1"
               name="Higgsfield AI"
@@ -814,8 +1119,8 @@ export function AiProvidersTab() {
             <RoutingOption
               id="v3"
               name="Local Motion Canvas"
-              tag="Instant SVG"
-              desc="High-performance programmatic animated canvas. Zero latency."
+              tag="1080p HD + AI Voice"
+              desc="1080p animated motion graphics with smooth transitions and Gemini AI voiceover."
               isReady={true}
               isSelected={reelProvider === 'local_motion'}
               isLocked={false}
@@ -837,15 +1142,32 @@ export function AiProvidersTab() {
             <span>Images for carousel slides</span>
           </h3>
           <div
-            className="grid grid-cols-1 md:grid-cols-3 gap-4"
+            className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4"
             role="radiogroup"
             aria-label="Images for carousel slides"
           >
             <RoutingOption
+              id="i0"
+              name="Google Gemini (Direct)"
+              tag={geminiImageModel}
+              desc="Direct Gemini image or Imagen generation using your Google AI Studio key."
+              isReady={geminiConnected}
+              isSelected={slideProvider === 'gemini'}
+              isLocked={!geminiConnected}
+              onSelect={() => {
+                setSlideProvider('gemini');
+                checkDirty(reelProvider, 'gemini', textProvider, ollamaBaseUrl, ollamaModel);
+              }}
+              onLockedClick={() =>
+                handleLockedOptionClick('gemini', 'Google Gemini (Direct)')
+              }
+            />
+
+            <RoutingOption
               id="i1"
               name="Composio Google Gemini"
               tag="Gemini image"
-              desc="Gemini 2.5 Flash Image. Visual compositions tailored for tech slides."
+              desc="Gemini 2.5 Flash Image via Composio. Visual compositions for tech slides."
               isReady={composioConnected}
               isSelected={slideProvider === 'composio_gemini'}
               isLocked={!composioConnected}
@@ -899,10 +1221,27 @@ export function AiProvidersTab() {
             <span>Text, post copy and ideation chat</span>
           </h3>
           <div
-            className="grid grid-cols-1 md:grid-cols-3 gap-4"
+            className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4"
             role="radiogroup"
             aria-label="Text, post copy and ideation chat"
           >
+            <RoutingOption
+              id="t0"
+              name="Google Gemini (Direct)"
+              tag={geminiTextModel}
+              desc="Direct streaming chat, suggestions and copy drafting via Google AI Studio."
+              isReady={geminiConnected}
+              isSelected={textProvider === 'gemini'}
+              isLocked={!geminiConnected}
+              onSelect={() => {
+                setTextProvider('gemini');
+                checkDirty(reelProvider, slideProvider, 'gemini', ollamaBaseUrl, ollamaModel);
+              }}
+              onLockedClick={() =>
+                handleLockedOptionClick('gemini', 'Google Gemini (Direct)')
+              }
+            />
+
             <RoutingOption
               id="t1"
               name="Ollama Cloud"
@@ -939,7 +1278,7 @@ export function AiProvidersTab() {
               id="t3"
               name="Smart Hybrid Auto"
               tag="Auto fallback"
-              desc="Tries the primary engine and falls back automatically if it is unreachable."
+              desc="Tries connected engines in priority order and falls back automatically."
               isReady={true}
               isSelected={textProvider === 'auto'}
               isLocked={false}

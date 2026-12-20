@@ -1,18 +1,18 @@
 import dotenv from 'dotenv';
-import path from 'path';
-import fs from 'fs';
-import { config, higgsfield } from '@higgsfield/client/v2';
+import { createHiggsfieldClient, HiggsfieldClient } from '@higgsfield/client/v2';
+import {
+  CreativeDirection,
+  SlideAspectRatio,
+  buildCreativeDirectionPromptFragment,
+  buildRemoteReelPrompt,
+} from '@/lib/creative-direction';
+import { saveAssetFile } from '@/lib/storage/local-storage';
 
 // Ensure .env.local is loaded securely without logging credentials
 dotenv.config({ path: '.env.local' });
 
-if (process.env.HF_CREDENTIALS) {
-  try {
-    config({ credentials: process.env.HF_CREDENTIALS });
-  } catch (err) {
-    console.error('[Higgsfield] Init config warning:', err);
-  }
-}
+const HIGGSFIELD_API_BASE = 'https://api.higgsfield.ai';
+const HIGGSFIELD_PROBE_REQUEST_ID = '00000000-0000-0000-0000-000000000000';
 
 export interface HiggsfieldVideoRequest {
   prompt: string;
@@ -21,6 +21,7 @@ export interface HiggsfieldVideoRequest {
   resolution?: '720p' | '1080p';
   model?: string;
   credentials?: string;
+  allowEnvFallback?: boolean;
 }
 
 export interface HiggsfieldVideoResult {
@@ -32,10 +33,11 @@ export interface HiggsfieldVideoResult {
 
 export interface HiggsfieldImageRequest {
   prompt: string;
-  aspectRatio?: '4:5' | '1:1' | '16:9' | '9:16';
+  aspectRatio?: SlideAspectRatio;
   quality?: '720p' | '1080p';
   model?: string;
   credentials?: string;
+  allowEnvFallback?: boolean;
 }
 
 export interface HiggsfieldImageResult {
@@ -46,33 +48,136 @@ export interface HiggsfieldImageResult {
 }
 
 /**
- * Validates and configures Higgsfield credentials for a call.
+ * Validates that Higgsfield credentials follow the required "KEY_ID:KEY_SECRET" format
+ * with non-empty segments on both sides.
  */
-function applyHiggsfieldCredentials(customCredentials?: string): string | null {
-  const creds = customCredentials || process.env.HF_CREDENTIALS;
-  if (creds) {
-    try {
-      config({ credentials: creds });
-      return creds;
-    } catch (e) {
-      console.warn('[Higgsfield] Credentials config warning:', e);
-    }
-  }
-  return creds || null;
+export function parseHiggsfieldCredentials(raw?: string | null): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  const parts = trimmed.split(':');
+  if (parts.length !== 2) return null;
+  const keyId = parts[0].trim();
+  const keySecret = parts[1].trim();
+  if (!keyId || !keySecret) return null;
+  return `${keyId}:${keySecret}`;
 }
 
 /**
- * Generates a cinematic video clip via Higgsfield AI API.
- * Uses official @higgsfield/client subscribe method.
+ * Creates an isolated per-request Higgsfield SDK client so concurrent users
+ * never overwrite each other's credentials via module-global state.
+ */
+function createIsolatedClient(
+  customCredentials?: string,
+  allowEnvFallback = false
+): { client: HiggsfieldClient | null; error?: string } {
+  const candidate = customCredentials?.trim()
+    ? customCredentials
+    : allowEnvFallback
+    ? process.env.HF_CREDENTIALS
+    : undefined;
+
+  if (!candidate || !candidate.trim()) {
+    return {
+      client: null,
+      error: 'Higgsfield credentials are not configured.',
+    };
+  }
+
+  const parsed = parseHiggsfieldCredentials(candidate);
+  if (!parsed) {
+    return {
+      client: null,
+      error: 'Higgsfield credentials must be in "KEY_ID:KEY_SECRET" format.',
+    };
+  }
+
+  try {
+    return {
+      client: createHiggsfieldClient({ credentials: parsed }),
+    };
+  } catch (err: any) {
+    return {
+      client: null,
+      error: err?.message || 'Invalid Higgsfield credentials.',
+    };
+  }
+}
+
+/**
+ * Performs a lightweight authenticated probe against the Higgsfield API to verify
+ * credentials are valid before marking the provider connected.
+ */
+export async function verifyHiggsfieldCredentials(
+  credentials: string
+): Promise<{ valid: boolean; message: string }> {
+  const parsed = parseHiggsfieldCredentials(credentials);
+  if (!parsed) {
+    return {
+      valid: false,
+      message: 'Higgsfield credentials must be in "KEY_ID:KEY_SECRET" format.',
+    };
+  }
+
+  try {
+    const res = await fetch(
+      `${HIGGSFIELD_API_BASE}/requests/${HIGGSFIELD_PROBE_REQUEST_ID}/status`,
+      {
+        method: 'GET',
+        headers: {
+          Authorization: `Key ${parsed}`,
+          'Content-Type': 'application/json',
+        },
+        signal: AbortSignal.timeout(8000),
+      }
+    );
+
+    if (res.status === 401) {
+      return {
+        valid: false,
+        message: 'Invalid Higgsfield API credentials (HTTP 401).',
+      };
+    }
+
+    if (res.status === 403) {
+      return {
+        valid: false,
+        message: 'Higgsfield account lacks credits or permission (HTTP 403).',
+      };
+    }
+
+    if (res.status === 200 || res.status === 400 || res.status === 404 || res.status === 422) {
+      return {
+        valid: true,
+        message: 'Higgsfield credentials verified.',
+      };
+    }
+
+    return {
+      valid: false,
+      message: `Higgsfield API verification returned HTTP ${res.status}.`,
+    };
+  } catch (err: any) {
+    return {
+      valid: false,
+      message: `Could not verify Higgsfield credentials: ${err?.message || 'Network error'}`,
+    };
+  }
+}
+
+/**
+ * Generates a cinematic video clip via Higgsfield AI API using an isolated client instance.
  */
 export async function generateHiggsfieldVideo(
   options: HiggsfieldVideoRequest
 ): Promise<HiggsfieldVideoResult> {
-  const creds = applyHiggsfieldCredentials(options.credentials);
-  if (!creds) {
+  const { client, error } = createIsolatedClient(
+    options.credentials,
+    Boolean(options.allowEnvFallback)
+  );
+  if (!client) {
     return {
       success: false,
-      error: 'Higgsfield credentials are not configured.',
+      error: error || 'Higgsfield credentials are not configured.',
     };
   }
 
@@ -82,7 +187,7 @@ export async function generateHiggsfieldVideo(
   const aspectRatio = options.aspectRatio || '9:16';
 
   try {
-    const result = await higgsfield.subscribe(model, {
+    const result = await client.subscribe(model, {
       input: {
         prompt: options.prompt,
         duration,
@@ -134,21 +239,25 @@ export async function generateHiggsfieldVideo(
 }
 
 /**
- * Generates an image via Higgsfield Soul Text-to-Image for post slides.
+ * Generates an image via Higgsfield Soul Text-to-Image for post slides using an isolated client.
  */
 export async function generateHiggsfieldImage(
   options: HiggsfieldImageRequest
 ): Promise<HiggsfieldImageResult> {
-  const creds = applyHiggsfieldCredentials(options.credentials);
-  if (!creds) {
+  const { client, error } = createIsolatedClient(
+    options.credentials,
+    Boolean(options.allowEnvFallback)
+  );
+  if (!client) {
     return {
       success: false,
-      error: 'Higgsfield credentials are not configured.',
+      error: error || 'Higgsfield credentials are not configured.',
     };
   }
 
   const dimMap: Record<string, string> = {
     '4:5': '1080x1350',
+    '2:3': '1000x1500',
     '1:1': '1080x1080',
     '9:16': '1080x1920',
     '16:9': '1920x1080',
@@ -157,7 +266,7 @@ export async function generateHiggsfieldImage(
 
   try {
     const endpoint = (options.model || '/v1/text2image/soul') as any;
-    const result = await higgsfield.subscribe(endpoint, {
+    const result = await client.subscribe(endpoint, {
       input: {
         prompt: options.prompt,
         width_and_height: widthAndHeight,
@@ -209,52 +318,29 @@ export async function generateHiggsfieldImage(
 }
 
 /**
- * Downloads a video from remote URL and saves it locally into public/reels/
- */
-async function storeVideoLocally(
-  remoteUrl: string,
-  fileName: string
-): Promise<{ videoUrl: string; localFilePath: string } | null> {
-  try {
-    const dir = path.join(process.cwd(), 'public', 'reels');
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
-    const localFilePath = path.join(dir, fileName);
-    const res = await fetch(remoteUrl);
-    if (!res.ok) throw new Error(`HTTP ${res.status} fetching video from ${remoteUrl}`);
-    const buffer = Buffer.from(await res.arrayBuffer());
-    await fs.promises.writeFile(localFilePath, buffer);
-    return {
-      videoUrl: `/reels/${fileName}`,
-      localFilePath: `public/reels/${fileName}`,
-    };
-  } catch (err) {
-    console.error('[Higgsfield Video] Download error:', err);
-    return null;
-  }
-}
-
-/**
- * High-level helper to generate a Reel using Higgsfield AI and save it locally.
- * Falls back to local motion Reel generator if Higgsfield is unavailable or errors.
+ * High-level helper to generate a Hybrid Reel using Higgsfield AI as animated 9:16 B-roll
+ * composited underneath brand-matched animated graphics, kinetic captions, voiceover, and SFX.
+ * Falls back cleanly to standalone animated local motion Reel generator if unavailable or errors.
  */
 export async function generateReelWithHiggsfield(
   postId: string,
   title: string,
   keyPoints: string[] = [],
   customCredentials?: string,
-  reelData?: any
+  reelData?: any,
+  creativeDirection?: Partial<CreativeDirection>,
+  userId?: string,
+  options?: { geminiApiKey?: string }
 ): Promise<{
   videoUrl: string;
   localFilePath: string;
-  posterUrl: string;
+  posterUrl?: string;
   durationSeconds: number;
   scenes?: any[];
 }> {
-  const videoFileName = `reel-hf-${postId}.mp4`;
-  const posterFileName = `poster-${postId}.png`;
-  const videoPrompt = `Cinematic 9:16 high-tech motion visual for: "${title}". Key points: ${keyPoints.slice(0, 3).join(', ')}. Clean sharp cyberpunk developer aesthetic, ultra high definition.`;
+  const videoPrompt = buildRemoteReelPrompt(title, keyPoints, reelData, creativeDirection);
+  const { generateLocalReelVideo } = await import('./reel-generator');
+  let brollTempPath: string | undefined;
 
   try {
     const hfResult = await generateHiggsfieldVideo({
@@ -263,41 +349,71 @@ export async function generateReelWithHiggsfield(
       aspectRatio: '9:16',
       resolution: '720p',
       credentials: customCredentials,
+      allowEnvFallback: !userId,
     });
 
     if (hfResult.success && hfResult.videoUrl) {
-      const localResult = await storeVideoLocally(hfResult.videoUrl, videoFileName);
-      if (localResult) {
-        return {
-          videoUrl: localResult.videoUrl,
-          localFilePath: localResult.localFilePath,
-          posterUrl: `/reels/${posterFileName}`,
-          durationSeconds: 5,
-          scenes: reelData?.scenes || [],
-        };
+      const res = await fetch(hfResult.videoUrl, { signal: AbortSignal.timeout(60000) });
+      if (res.ok) {
+        const fs = await import('fs');
+        const os = await import('os');
+        const path = await import('path');
+        const buffer = Buffer.from(await res.arrayBuffer());
+        brollTempPath = path.join(os.tmpdir(), `regardless-hf-broll-${postId}-${Date.now()}.mp4`);
+        fs.writeFileSync(brollTempPath, buffer);
       }
     }
   } catch (err) {
-    console.warn('[Higgsfield Reel] Generation failed, falling back to local motion generator:', err);
+    console.warn('[Higgsfield Reel] B-roll fetch failed, falling back to pure animated motion reel:', err);
   }
 
-  // Fallback to local reel generator
-  const { generateLocalReelVideo } = await import('./reel-generator');
-  return generateLocalReelVideo(postId, reelData, title, keyPoints);
+  try {
+    return await generateLocalReelVideo(
+      postId,
+      reelData,
+      title,
+      keyPoints,
+      creativeDirection,
+      userId,
+      { geminiApiKey: options?.geminiApiKey, brollVideoPath: brollTempPath }
+    );
+  } finally {
+    if (brollTempPath) {
+      try {
+        const fs = await import('fs');
+        if (fs.existsSync(brollTempPath)) fs.unlinkSync(brollTempPath);
+      } catch {}
+    }
+  }
 }
 
 /**
  * Generates slide image with Higgsfield AI for a carousel slide.
  */
 export async function generateHiggsfieldSlideImage(
-  data: { factLine: string; takeLine: string; slideNumber: number; totalSlides: number },
-  credentials?: string
+  data: {
+    factLine: string;
+    takeLine: string;
+    slideNumber: number;
+    totalSlides: number;
+    imagePrompt?: string;
+    creativeDirection?: Partial<CreativeDirection>;
+  },
+  credentials?: string,
+  aspectRatio: SlideAspectRatio = '4:5',
+  allowEnvFallback = false
 ): Promise<string | null> {
-  const prompt = `Modern editorial technology visual for social media slide: "${data.factLine}". Key context: "${data.takeLine}". Dark background, clean cinematic visual, 8k resolution.`;
+  const directionFragment = buildCreativeDirectionPromptFragment(data.creativeDirection);
+  const baseVisual = data.imagePrompt?.trim()
+    ? `${data.imagePrompt.trim()} (Slide headline: "${data.factLine}")`
+    : `Social media slide visual for "${data.factLine}" — ${data.takeLine}`;
+  const prompt = `${baseVisual}. ${directionFragment} 8k resolution, cohesive composition.`;
+
   const result = await generateHiggsfieldImage({
     prompt,
-    aspectRatio: '4:5',
+    aspectRatio,
     credentials,
+    allowEnvFallback,
   });
 
   return result.success && result.imageUrl ? result.imageUrl : null;

@@ -10,6 +10,7 @@ import {
   CalendarDays,
   Kanban,
   History,
+  HardDrive,
   Settings,
   ChevronLeft,
   ChevronRight,
@@ -29,6 +30,7 @@ const NAV_ITEMS = [
   { href: '/calendar', label: 'Calendar', icon: CalendarDays },
   { href: '/kanban', label: 'Kanban', icon: Kanban },
   { href: '/history', label: 'History', icon: History },
+  { href: '/storage', label: 'Storage', icon: HardDrive },
   { href: '/settings', label: 'Settings', icon: Settings },
 ];
 

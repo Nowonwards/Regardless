@@ -59,7 +59,14 @@ export async function POST(request: NextRequest) {
       caption: caption || title,
       hashtags: Array.isArray(hashtags) ? hashtags : [],
       altTexts: formattedSlides.map((s, idx) => s.headline || `Slide ${idx + 1}`),
-      format: formattedSlides.length > 1 ? 'carousel' : platform === 'PINTEREST' ? 'pin' : 'single-image',
+      format:
+        body.format === 'text'
+          ? 'text'
+          : formattedSlides.length > 1
+          ? 'carousel'
+          : platform === 'PINTEREST'
+          ? 'pin'
+          : 'single-image',
     };
 
     let status: PostStatus = 'APPROVED';

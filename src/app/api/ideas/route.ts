@@ -122,6 +122,8 @@ export async function POST(request: NextRequest) {
           suggestedFormat: item.suggestedFormat || 'carousel',
           hashtags: item.hashtags || [],
           cta: item.cta || '',
+          targetAudience: item.targetAudience || '',
+          creativeDirection: item.creativeDirection || undefined,
         };
 
         const idea = await prisma.idea.create({

@@ -14,8 +14,15 @@ export async function GET(request: NextRequest) {
 
     const userId = user.id;
     const { searchParams } = new URL(request.url);
-    const platform = searchParams.get('platform') as Platform | null;
-    const limit = parseInt(searchParams.get('limit') || '50');
+    const rawPlatform = searchParams.get('platform');
+    const platform =
+      rawPlatform && rawPlatform !== 'all' ? (rawPlatform as Platform) : null;
+    const search = searchParams.get('search')?.trim() || '';
+    const limit = Math.min(
+      50,
+      Math.max(1, parseInt(searchParams.get('limit') || '10', 10) || 10)
+    );
+    const pageParam = searchParams.get('page');
     const cursor = searchParams.get('cursor');
 
     const where: Record<string, unknown> = {
@@ -24,12 +31,51 @@ export async function GET(request: NextRequest) {
     };
 
     if (platform) where.platform = platform;
+    if (search) {
+      where.title = { contains: search, mode: 'insensitive' };
+    }
 
+    // Numbered page pagination (default when cursor is not supplied)
+    if (pageParam || !cursor) {
+      const page = Math.max(1, parseInt(pageParam || '1', 10) || 1);
+      const [total, posts] = await Promise.all([
+        prisma.post.count({ where }),
+        prisma.post.findMany({
+          where,
+          skip: (page - 1) * limit,
+          take: limit,
+          orderBy: [{ publishedAt: 'desc' }, { createdAt: 'desc' }],
+          include: {
+            idea: true,
+            publishAttempts: { orderBy: { attemptedAt: 'desc' } },
+          },
+        }),
+      ]);
+
+      const totalPages = Math.max(1, Math.ceil(total / limit));
+      const hasNextPage = page < totalPages;
+      const hasPrevPage = page > 1;
+
+      return NextResponse.json({
+        posts,
+        pagination: {
+          page,
+          limit,
+          total,
+          totalPages,
+          hasNextPage,
+          hasPrevPage,
+        },
+        nextCursor: hasNextPage && posts.length > 0 ? posts[posts.length - 1].id : undefined,
+      });
+    }
+
+    // Legacy cursor pagination fallback
     const posts = await prisma.post.findMany({
       where,
       take: limit + 1,
       cursor: cursor ? { id: cursor } : undefined,
-      orderBy: { publishedAt: 'desc' },
+      orderBy: [{ publishedAt: 'desc' }, { createdAt: 'desc' }],
       include: {
         idea: true,
         publishAttempts: { orderBy: { attemptedAt: 'desc' } },

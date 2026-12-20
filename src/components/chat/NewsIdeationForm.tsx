@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { Platform, IdeaContent } from '@/types';
+import { parseCreativeDirection } from '@/lib/creative-direction';
 import { cn } from '@/lib/utils';
 import { useToast } from '@/hooks/use-toast';
 
@@ -106,6 +107,7 @@ export function NewsIdeationForm({
   const [focus, setFocus] = useState<string>('all');
   const [ideaCount, setIdeaCount] = useState<number>(4);
   const [customKeyword, setCustomKeyword] = useState<string>('');
+  const [styleInstructions, setStyleInstructions] = useState<string>('');
   const [isGenerating, setIsGenerating] = useState(false);
   const [aiError, setAiError] = useState<AiErrorState | null>(null);
   const [hasConnectedAiProvider, setHasConnectedAiProvider] = useState<boolean>(true);
@@ -123,7 +125,9 @@ export function NewsIdeationForm({
           const data = await res.json();
           const config = data?.config;
           const hasProvider = Boolean(
-            config?.ollama?.connected || config?.composio?.connected
+            config?.gemini?.connected ||
+              config?.ollama?.connected ||
+              config?.composio?.connected
           );
           if (isMounted) {
             setHasConnectedAiProvider(hasProvider);
@@ -132,7 +136,7 @@ export function NewsIdeationForm({
               setAiError({
                 title: 'No AI Provider Connected',
                 message:
-                  'Please visit Settings > AI Providers to connect your Ollama Cloud or Composio API key so post ideas can be generated.',
+                  'Please visit Settings > AI Providers to connect your Google Gemini, Ollama Cloud, or Composio API key so post ideas can be generated.',
                 actionUrl: '/settings?tab=ai',
                 actionLabel: 'Connect AI Provider',
               });
@@ -195,6 +199,12 @@ export function NewsIdeationForm({
                 ? (platformUpper as Platform)
                 : selectedPlatforms[0] || 'INSTAGRAM';
 
+              const trimmedStyle = styleInstructions.trim() || undefined;
+              const creativeDirection =
+                item.creativeDirection || trimmedStyle
+                  ? parseCreativeDirection(item.creativeDirection, trimmedStyle)
+                  : undefined;
+
               parsedIdeas.push({
                 id: item.id || `idea-${crypto.randomUUID().slice(0, 8)}`,
                 title,
@@ -204,8 +214,10 @@ export function NewsIdeationForm({
                 angle: item.angle || '',
                 keyPoints: Array.isArray(item.keyPoints) ? item.keyPoints : [],
                 suggestedFormat: item.suggestedFormat || (validPlatform === 'PINTEREST' ? 'pin' : 'carousel'),
-                hashtags: Array.isArray(item.hashtags) ? item.hashtags : ['#tech'],
+                hashtags: Array.isArray(item.hashtags) ? item.hashtags : ['#insights'],
                 cta: item.cta,
+                targetAudience: item.targetAudience ? String(item.targetAudience) : undefined,
+                creativeDirection,
               });
             }
           }
@@ -253,9 +265,12 @@ export function NewsIdeationForm({
 
     const focusChip = FOCUS_CHIPS.find((f) => f.value === focus);
     const focusLabel = focusChip ? focusChip.label : 'All Tech News';
+    const styleNote = styleInstructions.trim()
+      ? ` Style: ${styleInstructions.trim()}`
+      : '';
     const messagePrompt = customKeyword.trim()
-      ? `Generate ${ideaCount} tech news post ideas focusing on "${customKeyword.trim()}" for ${selectedPlatforms.join(', ')}.`
-      : `Generate ${ideaCount} tech news post ideas for ${selectedPlatforms.join(', ')} covering ${focusLabel}.`;
+      ? `Generate ${ideaCount} post ideas focusing on "${customKeyword.trim()}" for ${selectedPlatforms.join(', ')}.${styleNote}`
+      : `Generate ${ideaCount} tech news post ideas for ${selectedPlatforms.join(', ')} covering ${focusLabel}.${styleNote}`;
 
     try {
       const response = await fetch('/api/chat', {
@@ -267,6 +282,7 @@ export function NewsIdeationForm({
           platforms: selectedPlatforms,
           dateRange,
           searchNews: true,
+          styleOverrides: styleInstructions.trim() || undefined,
         }),
       });
 
@@ -627,7 +643,27 @@ export function NewsIdeationForm({
             type="text"
             value={customKeyword}
             onChange={(e) => setCustomKeyword(e.target.value)}
-            placeholder="e.g. Claude Sonnet, Python 3.13, Nvidia earnings"
+            placeholder="e.g. Redis caching, personal finance habits, travel photography"
+            className="w-full h-11 px-3 border-2 border-border bg-card font-sans text-sm text-foreground placeholder:text-muted-foreground outline-none focus:border-accent"
+          />
+        </section>
+
+        {/* Section 5: Style Instructions (Optional) */}
+        <section className="space-y-2">
+          <div className="flex items-center gap-2">
+            <h2 className="font-sans font-bold text-lg text-foreground">Style instructions</h2>
+            <span className="font-mono text-[11px] text-muted-foreground uppercase border border-border px-1.5 py-0.5">
+              Optional
+            </span>
+          </div>
+          <p className="text-muted-foreground text-sm">
+            Specify theme, palette, or visual feel (overrides AI styling defaults).
+          </p>
+          <input
+            type="text"
+            value={styleInstructions}
+            onChange={(e) => setStyleInstructions(e.target.value)}
+            placeholder="e.g. warm editorial light theme, serif headings, accent #C84B31"
             className="w-full h-11 px-3 border-2 border-border bg-card font-sans text-sm text-foreground placeholder:text-muted-foreground outline-none focus:border-accent"
           />
         </section>

@@ -115,7 +115,7 @@ export async function executeTavilySearch(
     query,
     answer: searchResponse.answer || undefined,
     results: (searchResponse.results || []).map((item) => ({
-      title: item.title,
+      title: decodeBasicHtmlEntities(item.title || ''),
       url: item.url,
       content: item.content,
       score: item.score,
@@ -190,6 +190,77 @@ export const tavilySearchTool = tool(
 );
 
 /**
+ * Decodes common HTML character entities returned in third-party search titles.
+ */
+export function decodeBasicHtmlEntities(text: string): string {
+  return text
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>');
+}
+
+function stripConversationalPrefix(message: string): string {
+  let clean = message.trim();
+  clean = clean.replace(/^[^a-zA-Z0-9"'`]+/, '').trim();
+  clean = clean
+    .replace(
+      /^(let'?s|can you|please|could you|i want to|help me)\s+(create|make|write|generate|give me|propose|brainstorm|draft|post|scan)?\s+/i,
+      ''
+    )
+    .replace(
+      /^(a|an|the)?\s*(instagram|linkedin|pinterest|social media)?\s*(post|carousel|pin|ideas?|thread|content)?\s*(about|on|regarding|for|covering|focusing on)\s+/i,
+      ''
+    )
+    .replace(
+      /^(can you |please |could you )?(generate|give me|propose|brainstorm|create|suggest|come up with|find|scan)\s+(\d+\s+)?(post\s+)?(ideas?\s+)?(on|for|about)?/i,
+      ''
+    )
+    .replace(/^(covering|focusing on|about|regarding|on)\s+/i, '')
+    .trim();
+  return clean;
+}
+
+function extractVersionTokens(text: string): string[] {
+  const matches = text.toLowerCase().match(/\b\d+(?:\.\d+)*\b/g) || [];
+  // Ignore 4-digit calendar years (e.g. 2025, 2026)
+  return matches.filter((token) => !/^20\d{2}$/.test(token));
+}
+
+/**
+ * Validates that an LLM-rewritten search query preserves user version numbers
+ * and does not hallucinate unrequested version numbers (e.g. "Gemini 4" -> "Gemini 1.5 Pro").
+ */
+export function isValidRewrittenSearchQuery(
+  userMessage: string,
+  candidateQuery: string
+): boolean {
+  const cleanCandidate = candidateQuery.trim();
+  if (cleanCandidate.length < 2) return false;
+
+  const subject = stripConversationalPrefix(userMessage) || userMessage;
+  const userVersions = extractVersionTokens(subject);
+  const candidateVersions = extractVersionTokens(cleanCandidate);
+
+  for (const v of userVersions) {
+    const preserved = candidateVersions.some(
+      (cv) => cv === v || cv.startsWith(`${v}.`)
+    );
+    if (!preserved) return false;
+  }
+
+  for (const cv of candidateVersions) {
+    const allowed = userVersions.some(
+      (v) => cv === v || cv.startsWith(`${v}.`)
+    );
+    if (!allowed) return false;
+  }
+
+  return true;
+}
+
+/**
  * Uses the LLM to intelligently decide whether internet search is needed and generate the single optimal search query
  */
 export async function determineSearchQueryWithLLM(
@@ -202,30 +273,40 @@ Analyze the user request and determine:
 1. Is an internet search needed to gather current tech news, product launches, AI model releases, controversies, or technical facts? (Answer false ONLY if the user is merely saying greetings/thanks or asking to edit an existing idea without new facts).
 2. If yes, generate the single best web search query (2 to 5 words) to find factual news, announcements, and details.
 - Strip conversational words (e.g. "let's create a post about", "give me ideas for", "write a carousel on").
-- Extract the core subject and entities (e.g. if the user mentions "fable 5.1", query: "Anthropic Claude Fable 5.1").
-- If the user specifies an AI model or tech product, include the creator company or product name if known.
+- Extract the core subject and entities cleanly.
+- CRITICAL: NEVER change, downgrade, or "correct" product names, AI model names, or version numbers from the user's prompt. Even if a model or version number seems newer than your training data (e.g. "gemini 4", "claude 5", "gpt-6"), treat it as 100% real and preserve exact version numbers verbatim ("gemini 4" -> "Google Gemini 4 models", NEVER "Gemini 1.5 Pro").
+- If the user specifies an AI model or tech product, include the creator company or product name if unambiguous.
 
 Respond ONLY with valid JSON in this exact structure:
 {"needed": true, "query": "exact search query"}`;
 
     const { getResolvedAiCredentials } = await import('@/lib/ai-config');
     const creds = userId ? await getResolvedAiCredentials(userId) : null;
-    const { generateGeminiText } = await import('@/lib/composio');
-
     let raw = '';
 
     if (
-      creds?.routing.textProvider === 'composio_gemini' ||
-      (!creds?.ollamaApiKey && creds?.composioApiKey)
+      creds &&
+      (creds.geminiApiKey || creds.ollamaApiKey || creds.composioApiKey)
     ) {
       try {
-        raw = (await generateGeminiText(message, systemPrompt, userId)) || '';
-      } catch (geminiErr) {
-        console.warn('[Tavily] Gemini query formulation failed:', geminiErr);
+        const { generateTextWithRouting } = await import('@/lib/ai-text');
+        raw = await generateTextWithRouting(
+          [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: message },
+          ],
+          creds,
+          {
+            userId,
+            purpose: 'fast',
+            temperature: 0.1,
+            maxOutputTokens: 100,
+          }
+        );
+      } catch (llmErr) {
+        console.warn('[Tavily] LLM query formulation failed:', llmErr);
       }
-    }
-
-    if (!raw) {
+    } else {
       try {
         const { generateCompletion } = await import('@/lib/ollama');
         raw = await generateCompletion(
@@ -251,9 +332,20 @@ Respond ONLY with valid JSON in this exact structure:
       const parsed = JSON.parse(jsonMatch[0]);
       if (typeof parsed.needed === 'boolean' && typeof parsed.query === 'string') {
         const cleanQuery = parsed.query.trim().replace(/^["']|["']$/g, '');
+        if (!cleanQuery || !isValidRewrittenSearchQuery(message, cleanQuery)) {
+          if (cleanQuery) {
+            console.warn(
+              `[Tavily] Rejected drifted LLM search query "${cleanQuery}" for prompt "${message}"; using heuristic fallback.`
+            );
+          }
+          return {
+            needed: parsed.needed,
+            query: buildTechNewsSearchQuery(message),
+          };
+        }
         return {
           needed: parsed.needed,
-          query: cleanQuery || buildTechNewsSearchQuery(message),
+          query: cleanQuery,
         };
       }
     }
@@ -272,18 +364,7 @@ Respond ONLY with valid JSON in this exact structure:
  * Builds an optimal tech news query based on the user's message (Heuristic fallback)
  */
 export function buildTechNewsSearchQuery(message: string): string {
-  let clean = message.trim();
-
-  // Strip emojis and non-alphanumeric symbols from beginning
-  clean = clean.replace(/^[^a-zA-Z0-9"'`]+/, '').trim();
-
-  // Strip conversational filler prefixes
-  clean = clean
-    .replace(/^(let'?s|can you|please|could you|i want to|help me)\s+(create|make|write|generate|give me|propose|brainstorm|draft|post|scan)?\s+/i, '')
-    .replace(/^(a|an|the)?\s*(instagram|linkedin|pinterest|social media)?\s*(post|carousel|pin|ideas?|thread|content)?\s*(about|on|regarding|for|covering|focusing on)\s+/i, '')
-    .replace(/^(can you |please |could you )?(generate|give me|propose|brainstorm|create|suggest|come up with|find|scan)\s+(\d+\s+)?(post\s+)?(ideas?\s+)?(on|for|about)?/i, '')
-    .replace(/^(covering|focusing on|about|regarding|on)\s+/i, '')
-    .trim();
+  const clean = stripConversationalPrefix(message);
 
   if (!clean || clean.length < 5) {
     return 'latest breaking tech news AI models developer tools this week';

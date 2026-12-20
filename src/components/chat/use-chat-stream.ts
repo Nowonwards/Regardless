@@ -84,6 +84,20 @@ export function useChatStream() {
     setState(initialState);
   }, []);
 
+  const startStream = useCallback(() => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    pendingThinkingRef.current = '';
+    pendingTextRef.current = '';
+    setState({
+      ...initialState,
+      isStreaming: true,
+      startTime: Date.now(),
+    });
+  }, []);
+
   const stopStream = useCallback(() => {
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
@@ -175,6 +189,7 @@ export function useChatStream() {
     setState,
     abortControllerRef,
     resetStream,
+    startStream,
     stopStream,
     processLine,
     flushBatchedDeltas,

@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUser } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
-import { generateStreamCompletion, OllamaMessage } from '@/lib/ollama';
+import { OllamaMessage } from '@/lib/ollama';
 import { getResolvedAiCredentials } from '@/lib/ai-config';
-import { generateGeminiText } from '@/lib/composio';
+import { streamTextWithRouting } from '@/lib/ai-text';
 import { createIdeationPrompt, formatChatTitle } from '@/lib/agents/prompts';
 import {
   executeTavilySearch,
@@ -23,17 +23,25 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json();
-    const { message, sessionId, platforms, dateRange, searchNews } = body;
+    const {
+      message,
+      sessionId,
+      platforms,
+      dateRange,
+      searchNews,
+      styleOverrides,
+      isRetry,
+    } = body;
 
     if (!message) {
       return NextResponse.json({ error: 'Message is required' }, { status: 400 });
     }
 
     const aiCreds = await getResolvedAiCredentials(user.id);
-    if (!aiCreds.ollamaApiKey && !aiCreds.composioApiKey) {
+    if (!aiCreds.geminiApiKey && !aiCreds.ollamaApiKey && !aiCreds.composioApiKey) {
       const noProviderMsg =
         'No AI provider is connected to your account. ' +
-        'Please visit Settings > AI Providers to connect your Ollama Cloud or Composio API key ' +
+        'Please visit Settings > AI Providers to connect your Google Gemini, Ollama Cloud, or Composio API key ' +
         'so generation runs using your own account limits.';
       return NextResponse.json(
         {
@@ -77,10 +85,52 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    const conversationHistory: OllamaMessage[] = (session.messages || []).map((m) => ({
+    const existingMessages = [...(session.messages || [])];
+    let shouldPersistUserMessage = true;
+
+    if (isRetry && existingMessages.length > 0) {
+      const lastMsg = existingMessages[existingMessages.length - 1];
+      const lastMeta = lastMsg?.metadata as Record<string, unknown> | null | undefined;
+      if (lastMsg?.role === 'assistant' && lastMeta?.error === true) {
+        try {
+          await prisma.chatMessage.delete({
+            where: { id: lastMsg.id },
+          });
+        } catch (delErr) {
+          console.warn('[Chat] Failed to delete failed assistant message on retry:', delErr);
+        }
+        existingMessages.pop();
+      }
+
+      const trailingMsg = existingMessages[existingMessages.length - 1];
+      if (
+        trailingMsg?.role === 'user' &&
+        trailingMsg.content.trim() === String(message).trim()
+      ) {
+        shouldPersistUserMessage = false;
+        existingMessages.pop();
+      }
+    }
+
+    const conversationHistory: OllamaMessage[] = existingMessages.map((m) => ({
       role: m.role as 'user' | 'assistant' | 'system',
       content: m.content,
     }));
+
+    // Persist user message immediately so the session appears in history even if generation fails or is aborted
+    if (shouldPersistUserMessage) {
+      await prisma.chatMessage.create({
+        data: {
+          sessionId: session.id,
+          role: 'user',
+          content: message,
+        },
+      });
+    }
+    await prisma.chatSession.update({
+      where: { id: session.id },
+      data: { updatedAt: new Date() },
+    });
 
     const encoder = new TextEncoder();
     const abortSignal = request.signal;
@@ -90,6 +140,31 @@ export async function POST(request: NextRequest) {
         let fullContent = '';
         let thinkingStartTime: number | null = null;
         let thinkingEndTime: number | null = null;
+        let assistantSaved = false;
+
+        const persistAssistantMessage = async (
+          content: string,
+          metadata?: Record<string, unknown>
+        ) => {
+          if (assistantSaved) return;
+          assistantSaved = true;
+          try {
+            await prisma.chatMessage.create({
+              data: {
+                sessionId: session!.id,
+                role: 'assistant',
+                content,
+                metadata: metadata as any,
+              },
+            });
+            await prisma.chatSession.update({
+              where: { id: session!.id },
+              data: { updatedAt: new Date() },
+            });
+          } catch (persistErr) {
+            console.warn('[Chat] Failed to persist assistant message:', persistErr);
+          }
+        };
 
         const sendEvent = (data: Record<string, unknown>) => {
           if (abortSignal.aborted) return;
@@ -98,6 +173,27 @@ export async function POST(request: NextRequest) {
           } catch {
             // Stream closed
           }
+        };
+
+        let searchResultsText: string | undefined = undefined;
+        let searchResultData: any = null;
+        let searchQueryUsed: string | null = null;
+
+        const buildSearchMetadata = (): Record<string, unknown> | undefined =>
+          searchResultData
+            ? {
+                searchQuery: searchQueryUsed,
+                searchSources: searchResultData.results,
+                searchAnswer: searchResultData.answer,
+              }
+            : undefined;
+
+        const persistStoppedMessage = async () => {
+          const partial = fullContent.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+          await persistAssistantMessage(partial || 'Generation stopped by user.', {
+            stopped: true,
+            ...(buildSearchMetadata() || {}),
+          });
         };
 
         try {
@@ -109,10 +205,6 @@ export async function POST(request: NextRequest) {
           });
 
           // Perform live search for tech news for the ideation query if enabled
-          let searchResultsText: string | undefined = undefined;
-          let searchResultData: any = null;
-          let searchQueryUsed: string | null = null;
-
           if (process.env.TAVILY_API_KEY && searchNews !== false) {
             sendEvent({
               type: 'step',
@@ -210,6 +302,7 @@ export async function POST(request: NextRequest) {
           }
 
           if (abortSignal.aborted) {
+            await persistStoppedMessage();
             controller.close();
             return;
           }
@@ -228,19 +321,9 @@ export async function POST(request: NextRequest) {
             conversationHistory,
             targetPlatforms,
             dateRange,
-            searchResultsText
+            searchResultsText,
+            typeof styleOverrides === 'string' ? styleOverrides : undefined
           );
-
-          const systemMsg = prompt.find((p) => p.role === 'system')?.content;
-          const userMsgWithContext = prompt[prompt.length - 1]?.content || message;
-
-          const fullPromptForGemini =
-            conversationHistory.length > 0
-              ? `Previous conversation history:\n${conversationHistory
-                  .slice(-6)
-                  .map((m) => `${m.role.toUpperCase()}: ${m.content}`)
-                  .join('\n\n')}\n\n---\n\n${userMsgWithContext}`
-              : userMsgWithContext;
 
           const onThinkingCallback = (delta: string) => {
             if (!delta) return;
@@ -256,57 +339,22 @@ export async function POST(request: NextRequest) {
             sendEvent({ type: 'text', delta: chunk, chunk });
           };
 
-          if (aiCreds.routing.textProvider === 'composio_gemini') {
-            try {
-              const geminiText = await generateGeminiText(fullPromptForGemini, systemMsg, user.id);
-              if (geminiText) {
-                fullContent = geminiText;
-                sendEvent({ type: 'text', delta: geminiText, chunk: geminiText });
-              } else {
-                throw new Error('Empty response from Gemini');
-              }
-            } catch (geminiErr) {
-              await generateStreamCompletion(
-                prompt,
-                {
-                  apiKey: aiCreds.ollamaApiKey || undefined,
-                  host: aiCreds.ollamaBaseUrl,
-                  model: aiCreds.ollamaModel,
-                  temperature: 0.8,
-                  think: true,
-                  signal: abortSignal,
-                },
-                onChunkCallback,
-                onThinkingCallback
-              );
-            }
-          } else {
-            try {
-              await generateStreamCompletion(
-                prompt,
-                {
-                  apiKey: aiCreds.ollamaApiKey || undefined,
-                  host: aiCreds.ollamaBaseUrl,
-                  model: aiCreds.ollamaModel,
-                  temperature: 0.8,
-                  think: true,
-                  signal: abortSignal,
-                },
-                onChunkCallback,
-                onThinkingCallback
-              );
-            } catch (ollamaErr) {
-              const geminiText = await generateGeminiText(fullPromptForGemini, systemMsg, user.id);
-              if (geminiText) {
-                fullContent = geminiText;
-                sendEvent({ type: 'text', delta: geminiText, chunk: geminiText });
-              } else {
-                throw ollamaErr;
-              }
-            }
-          }
+          await streamTextWithRouting(
+            prompt,
+            aiCreds,
+            {
+              userId: user.id,
+              purpose: 'chat',
+              temperature: 0.8,
+              think: true,
+              signal: abortSignal,
+            },
+            onChunkCallback,
+            onThinkingCallback
+          );
 
           if (abortSignal.aborted) {
+            await persistStoppedMessage();
             controller.close();
             return;
           }
@@ -328,28 +376,7 @@ export async function POST(request: NextRequest) {
           let cleanContent = fullContent;
           cleanContent = cleanContent.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
 
-          await prisma.chatMessage.create({
-            data: {
-              sessionId: session!.id,
-              role: 'user',
-              content: message,
-            },
-          });
-
-          await prisma.chatMessage.create({
-            data: {
-              sessionId: session!.id,
-              role: 'assistant',
-              content: cleanContent,
-              metadata: searchResultData
-                ? {
-                    searchQuery: searchQueryUsed,
-                    searchSources: searchResultData.results,
-                    searchAnswer: searchResultData.answer,
-                  }
-                : undefined,
-            },
-          });
+          await persistAssistantMessage(cleanContent, buildSearchMetadata());
 
           sendEvent({
             type: 'done',
@@ -363,6 +390,7 @@ export async function POST(request: NextRequest) {
           controller.close();
         } catch (error) {
           if (abortSignal.aborted) {
+            await persistStoppedMessage();
             try {
               controller.close();
             } catch {}
@@ -380,6 +408,13 @@ export async function POST(request: NextRequest) {
           const userFriendlyMessage = isAuthError
             ? 'Your AI provider API key is invalid or unauthorized (401). Please check and update your API key in Settings > AI Providers.'
             : rawMsg;
+
+          await persistAssistantMessage(userFriendlyMessage, {
+            error: true,
+            errorCode: isAuthError ? 'PROVIDER_AUTH_ERROR' : 'GENERATION_ERROR',
+            errorMessage: userFriendlyMessage,
+            ...(buildSearchMetadata() || {}),
+          });
 
           sendEvent({
             type: 'error',

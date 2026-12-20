@@ -2,12 +2,21 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getAuthUser } from '@/lib/auth';
 import { getResolvedAiCredentials } from '@/lib/ai-config';
+import { getTextProviderOrder } from '@/lib/ai-text';
+import { generateDirectGeminiText } from '@/lib/gemini';
 import { executeTavilySearch } from '@/lib/agents/tools/tavily-search';
 import {
   selectCuratedSuggestions,
   shuffleArray,
   SuggestionItem,
 } from '@/lib/chat/suggestion-pool';
+import {
+  SUGGESTIONS_CACHE_TTL_MS,
+  CachedSuggestion,
+  buildSuggestionsCacheKey,
+  getCachedSuggestions,
+  setCachedSuggestions,
+} from '@/lib/chat/suggestions-cache';
 
 export const dynamic = 'force-dynamic';
 
@@ -40,9 +49,9 @@ function isRateLimited(userId: string): boolean {
   return false;
 }
 
-// In-memory 10-minute cache for Tavily headlines
+// In-memory 30-minute cache for Tavily headlines
 let headlinesCache: { headlines: string[]; timestamp: number } | null = null;
-const HEADLINES_CACHE_TTL_MS = 10 * 60 * 1000;
+const HEADLINES_CACHE_TTL_MS = SUGGESTIONS_CACHE_TTL_MS;
 
 async function fetchTopHeadlines(): Promise<string[]> {
   const now = Date.now();
@@ -129,55 +138,83 @@ export async function GET(request: NextRequest) {
 
     const isNewsEnabled = newsParam === '1' || newsParam === 'true';
     const channels = channelsParam.slice(0, 80);
+    const cacheKey = buildSuggestionsCacheKey(user.id, isNewsEnabled, channels);
 
-    // If rate-limited, serve curated pool immediately without LLM call
+    const shapeSuggestions = (
+      items: Array<Pick<CachedSuggestion, 'id' | 'title' | 'description' | 'prompt'>>
+    ): CachedSuggestion[] =>
+      items.map(({ id, title, description, prompt }) => ({
+        id,
+        title,
+        description,
+        prompt,
+      }));
+
+    // Return cached suggestions immediately for non-shuffle requests within the 30m TTL
+    if (excludeTitles.length === 0) {
+      const cached = getCachedSuggestions(cacheKey);
+      if (cached && cached.length === 4) {
+        return NextResponse.json(
+          { suggestions: cached },
+          {
+            headers: {
+              'Cache-Control': 'no-store, max-age=0',
+              'X-Suggestions-Cache': 'HIT',
+            },
+          }
+        );
+      }
+    }
+
+    // If rate-limited, serve curated pool immediately without LLM call (do not overwrite cache)
     if (isRateLimited(user.id)) {
-      const fallback = selectCuratedSuggestions(excludeTitles);
-      const shaped = { suggestions: fallback.map(({ id, title, description, prompt }) => ({ id, title, description, prompt })) };
-      return NextResponse.json(shaped, {
-        headers: {
-          'Cache-Control': 'no-store, max-age=0',
-        },
-      });
+      const fallback = shapeSuggestions(selectCuratedSuggestions(excludeTitles));
+      return NextResponse.json(
+        { suggestions: fallback },
+        {
+          headers: {
+            'Cache-Control': 'no-store, max-age=0',
+            'X-Suggestions-Cache': 'MISS',
+          },
+        }
+      );
     }
 
     // Check user AI credentials
     const creds = await getResolvedAiCredentials(user.id);
-    const hasTextEngine = Boolean(creds.ollamaApiKey || creds.composioApiKey);
+    const hasTextEngine = Boolean(
+      creds.geminiApiKey || creds.ollamaApiKey || creds.composioApiKey
+    );
 
-    // If live news is OFF or no AI engine is connected, return curated pool directly
+    // If live news is OFF or no AI engine is connected, cache and return curated pool directly
     if (!isNewsEnabled || !hasTextEngine) {
-      const curated = selectCuratedSuggestions(excludeTitles);
-      const shaped = {
-        suggestions: curated.map(({ id, title, description, prompt }) => ({
-          id,
-          title,
-          description,
-          prompt,
-        })),
-      };
-      return NextResponse.json(shaped, {
-        headers: {
-          'Cache-Control': 'no-store, max-age=0',
-        },
-      });
+      const curated = shapeSuggestions(selectCuratedSuggestions(excludeTitles));
+      setCachedSuggestions(cacheKey, curated);
+      return NextResponse.json(
+        { suggestions: curated },
+        {
+          headers: {
+            'Cache-Control': 'no-store, max-age=0',
+            'X-Suggestions-Cache': 'MISS',
+          },
+        }
+      );
     }
 
     // Live news is ON: fetch Tavily headlines
     const headlines = await fetchTopHeadlines();
     if (headlines.length === 0) {
-      // Tavily failed or returned no results -> fallback to curated pool
-      const curated = selectCuratedSuggestions(excludeTitles);
+      // Tavily failed or returned no results -> cache and return curated pool
+      const curated = shapeSuggestions(selectCuratedSuggestions(excludeTitles));
+      setCachedSuggestions(cacheKey, curated);
       return NextResponse.json(
+        { suggestions: curated },
         {
-          suggestions: curated.map(({ id, title, description, prompt }) => ({
-            id,
-            title,
-            description,
-            prompt,
-          })),
-        },
-        { headers: { 'Cache-Control': 'no-store, max-age=0' } }
+          headers: {
+            'Cache-Control': 'no-store, max-age=0',
+            'X-Suggestions-Cache': 'MISS',
+          },
+        }
       );
     }
 
@@ -207,36 +244,60 @@ Output STRICTLY valid JSON with this exact structure, with no markdown code fenc
     const userPrompt = `Current Tech Headlines:\n${selectedHeadlines.map((h, i) => `${i + 1}. ${h}`).join('\n')}\n\nGenerate the 4 suggestions now.`;
 
     let rawOutput = '';
-    const abortTimeout = AbortSignal.timeout(6000);
+    const abortTimeout = AbortSignal.timeout(12000);
+    const providerOrder = getTextProviderOrder(creds);
 
     try {
-      if (
-        creds.routing.textProvider === 'composio_gemini' ||
-        (!creds.ollamaApiKey && creds.composioApiKey)
-      ) {
-        const { generateGeminiText } = await import('@/lib/composio');
-        rawOutput =
-          (await generateGeminiText(userPrompt, systemPrompt, user.id)) || '';
-      } else {
-        const { getOllamaClient, resolveOllamaHost } = await import('@/lib/ollama');
-        const client = getOllamaClient();
-        const activeHost = resolveOllamaHost(creds.ollamaBaseUrl);
+      for (const engine of providerOrder) {
+        try {
+          if (engine === 'gemini' && creds.geminiApiKey) {
+            rawOutput =
+              (await generateDirectGeminiText(
+                [
+                  { role: 'system', content: systemPrompt },
+                  { role: 'user', content: userPrompt },
+                ],
+                {
+                  apiKey: creds.geminiApiKey,
+                  model: creds.geminiTextModel,
+                  temperature: 0.9,
+                  maxOutputTokens: 1200,
+                  responseMimeType: 'application/json',
+                  disableThinking: true,
+                  signal: abortTimeout,
+                }
+              )) || '';
+          } else if (engine === 'ollama' && creds.ollamaApiKey) {
+            const { createOllamaClient } = await import('@/lib/ollama');
+            const client = createOllamaClient(creds.ollamaBaseUrl, creds.ollamaApiKey || undefined);
+            const res = (await (client as any).chat({
+              model: creds.ollamaModel,
+              messages: [
+                { role: 'system', content: systemPrompt },
+                { role: 'user', content: userPrompt },
+              ],
+              options: {
+                temperature: 0.9,
+                num_predict: 900,
+              },
+              think: false,
+            })) as { message?: { content?: string } };
+            rawOutput = res.message?.content || '';
+          } else if (engine === 'composio_gemini' && creds.composioApiKey) {
+            const { generateGeminiText } = await import('@/lib/composio');
+            rawOutput =
+              (await generateGeminiText(
+                userPrompt,
+                systemPrompt,
+                user.id,
+                creds.composioApiKey || undefined
+              )) || '';
+          }
 
-        // Ollama call with think: false, low tokens, 6s timeout
-        const res = (await (client as any).chat({
-          model: creds.ollamaModel,
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: userPrompt },
-          ],
-          options: {
-            temperature: 0.9,
-            num_predict: 350,
-          },
-          think: false,
-        })) as { message?: { content?: string } };
-
-        rawOutput = res.message?.content || '';
+          if (rawOutput) break;
+        } catch (engineErr) {
+          console.warn(`[Suggestions] ${engine} generation attempt failed:`, engineErr);
+        }
       }
     } catch (llmErr) {
       console.warn('[Suggestions] Model generation timed out or failed:', llmErr);
@@ -297,28 +358,29 @@ Output STRICTLY valid JSON with this exact structure, with no markdown code fenc
     const validated = SuggestionsResponseSchema.safeParse({ suggestions: final4 });
     if (!validated.success) {
       // Fallback if schema check somehow fails
-      const fallback = selectCuratedSuggestions(excludeTitles);
+      const fallback = shapeSuggestions(selectCuratedSuggestions(excludeTitles));
+      setCachedSuggestions(cacheKey, fallback);
       return NextResponse.json(
+        { suggestions: fallback },
         {
-          suggestions: fallback.map(({ id, title, description, prompt }) => ({
-            id,
-            title,
-            description,
-            prompt,
-          })),
-        },
-        { headers: { 'Cache-Control': 'no-store, max-age=0' } }
+          headers: {
+            'Cache-Control': 'no-store, max-age=0',
+            'X-Suggestions-Cache': 'MISS',
+          },
+        }
       );
     }
 
+    setCachedSuggestions(cacheKey, validated.data.suggestions);
     return NextResponse.json(validated.data, {
       headers: {
         'Cache-Control': 'no-store, max-age=0',
+        'X-Suggestions-Cache': 'MISS',
       },
     });
   } catch (error) {
     console.error('Suggestions route error:', error);
-    // Graceful fallback to pool
+    // Graceful fallback to pool (uncached)
     const curated = selectCuratedSuggestions();
     return NextResponse.json(
       {
@@ -329,7 +391,12 @@ Output STRICTLY valid JSON with this exact structure, with no markdown code fenc
           prompt,
         })),
       },
-      { headers: { 'Cache-Control': 'no-store, max-age=0' } }
+      {
+        headers: {
+          'Cache-Control': 'no-store, max-age=0',
+          'X-Suggestions-Cache': 'MISS',
+        },
+      }
     );
   }
 }
