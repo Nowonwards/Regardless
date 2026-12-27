@@ -2,6 +2,7 @@
 const mockUserFindUnique = jest.fn();
 const mockPostCreate = jest.fn();
 const mockPostFindMany = jest.fn();
+const mockPostUpdateMany = jest.fn();
 const mockListPinterestBoards = jest.fn();
 const mockGetPlatformConnectionStatus = jest.fn();
 const mockSyncSinglePostAnalytics = jest.fn();
@@ -13,6 +14,7 @@ jest.mock('@/lib/prisma', () => ({
     post: {
       create: (...args: unknown[]) => mockPostCreate(...args),
       findMany: (...args: unknown[]) => mockPostFindMany(...args),
+      updateMany: (...args: unknown[]) => mockPostUpdateMany(...args),
     },
   },
 }));
@@ -76,19 +78,20 @@ describe('Regardless MCP auth & server tools', () => {
     expect(await verifyMcpToken('invalid-token')).toBeNull();
   });
 
-  it('responds to initialize and lists all 12 MCP tools', async () => {
+  it('responds to initialize and lists all 13 MCP tools', async () => {
     const init = await handleMcpJsonRpc({ jsonrpc: '2.0', id: 1, method: 'initialize' }, testUser);
     expect((init?.result as any)?.serverInfo?.name).toBe('regardless-mcp');
 
     const listed = await handleMcpJsonRpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, testUser);
     const toolNames = (listed?.result as any)?.tools.map((t: any) => t.name);
     expect(toolNames).toHaveLength(MCP_TOOLS.length);
-    expect(MCP_TOOLS.length).toBe(12);
+    expect(MCP_TOOLS.length).toBe(13);
     expect(toolNames).toEqual(
       expect.arrayContaining([
         'list_connected_platforms',
         'create_post',
         'list_posts',
+        'approve_post',
         'get_post_analytics',
         'get_analytics_summary',
         'batch_create_pins_from_csv',
@@ -326,5 +329,57 @@ describe('Regardless MCP auth & server tools', () => {
       testUser
     );
     expect(JSON.parse((summary?.result as any).content[0].text).summary.totals.views).toBe(5400);
+  });
+
+  it('approves single and multiple draft posts while skipping already posted or missing posts', async () => {
+    mockPostFindMany.mockResolvedValueOnce([
+      { id: 'draft-1', title: 'Draft One', platform: 'PINTEREST', status: 'DRAFTED' },
+    ]);
+    mockPostUpdateMany.mockResolvedValueOnce({ count: 1 });
+
+    const singleRes = await handleMcpJsonRpc(
+      {
+        jsonrpc: '2.0',
+        id: 12,
+        method: 'tools/call',
+        params: { name: 'approve_post', arguments: { post_id: 'draft-1' } },
+      },
+      testUser
+    );
+    const singlePayload = JSON.parse((singleRes?.result as any).content[0].text);
+    expect(singlePayload.success).toBe(true);
+    expect(singlePayload.approvedCount).toBe(1);
+    expect(singlePayload.approved[0].status).toBe('APPROVED');
+    expect(mockPostUpdateMany).toHaveBeenCalledWith({
+      where: { id: { in: ['draft-1'] }, userId: testUser.id },
+      data: { status: 'APPROVED' },
+    });
+
+    mockPostFindMany.mockResolvedValueOnce([
+      { id: 'draft-2', title: 'Draft Two', platform: 'PINTEREST', status: 'DRAFTED' },
+      { id: 'posted-1', title: 'Already Live', platform: 'INSTAGRAM', status: 'POSTED' },
+    ]);
+    mockPostUpdateMany.mockResolvedValueOnce({ count: 1 });
+
+    const batchRes = await handleMcpJsonRpc(
+      {
+        jsonrpc: '2.0',
+        id: 13,
+        method: 'tools/call',
+        params: {
+          name: 'approve_post',
+          arguments: { post_ids: ['draft-2', 'posted-1', 'missing-99'] },
+        },
+      },
+      testUser
+    );
+    const batchPayload = JSON.parse((batchRes?.result as any).content[0].text);
+    expect(batchPayload.success).toBe(true);
+    expect(batchPayload.approvedCount).toBe(1);
+    expect(batchPayload.approved[0].id).toBe('draft-2');
+    expect(batchPayload.skipped).toEqual([
+      { id: 'posted-1', reason: 'Post is already published (POSTED)' },
+      { id: 'missing-99', reason: 'Post not found' },
+    ]);
   });
 });

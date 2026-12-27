@@ -307,6 +307,25 @@ export const MCP_TOOLS = [
     },
   },
   {
+    name: 'approve_post',
+    description:
+      'Approve one or more draft posts (setting status to APPROVED) across Instagram, LinkedIn, or Pinterest so they are ready to schedule or publish.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        post_id: {
+          type: 'string',
+          description: 'Single post ID to approve',
+        },
+        post_ids: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Array of post IDs to approve in a single call',
+        },
+      },
+    },
+  },
+  {
     name: 'schedule_post',
     description: 'Schedule an existing draft for automatic publishing at a future ISO-8601 timestamp.',
     inputSchema: {
@@ -1171,6 +1190,82 @@ export async function handleMcpJsonRpc(
       });
 
       return { jsonrpc: '2.0', id, result: textResult({ postId: post.id, critique }) };
+    }
+
+    if (toolName === 'approve_post') {
+      const idSet = new Set<string>();
+      if (typeof args.post_id === 'string' && args.post_id.trim()) {
+        idSet.add(args.post_id.trim());
+      }
+      if (Array.isArray(args.post_ids)) {
+        for (const rawId of args.post_ids) {
+          if (typeof rawId === 'string' && rawId.trim()) {
+            idSet.add(rawId.trim());
+          }
+        }
+      }
+
+      const ids = Array.from(idSet);
+      if (ids.length === 0) {
+        return {
+          jsonrpc: '2.0',
+          id,
+          result: textResult({ error: 'Provide post_id or a non-empty post_ids array.' }, true),
+        };
+      }
+
+      const foundPosts = await prisma.post.findMany({
+        where: { id: { in: ids }, userId: user.id },
+        select: { id: true, title: true, platform: true, status: true },
+      });
+      const foundMap = new Map(foundPosts.map((p) => [p.id, p]));
+
+      const skipped: Array<{ id: string; reason: string }> = [];
+      const approvable: Array<{ id: string; title: string; platform: string; previousStatus: string }> = [];
+      const toUpdateIds: string[] = [];
+
+      for (const reqId of ids) {
+        const post = foundMap.get(reqId);
+        if (!post) {
+          skipped.push({ id: reqId, reason: 'Post not found' });
+          continue;
+        }
+        if (post.status === 'POSTED') {
+          skipped.push({ id: reqId, reason: 'Post is already published (POSTED)' });
+          continue;
+        }
+        approvable.push({
+          id: post.id,
+          title: post.title,
+          platform: post.platform,
+          previousStatus: post.status,
+        });
+        if (post.status !== 'APPROVED') {
+          toUpdateIds.push(post.id);
+        }
+      }
+
+      if (toUpdateIds.length > 0) {
+        await prisma.post.updateMany({
+          where: { id: { in: toUpdateIds }, userId: user.id },
+          data: { status: 'APPROVED' as PostStatus },
+        });
+      }
+
+      const approved = approvable.map((p) => ({ ...p, status: 'APPROVED' }));
+      return {
+        jsonrpc: '2.0',
+        id,
+        result: textResult(
+          {
+            success: approved.length > 0,
+            approvedCount: approved.length,
+            approved,
+            ...(skipped.length > 0 ? { skipped } : {}),
+          },
+          approved.length === 0
+        ),
+      };
     }
 
     if (toolName === 'schedule_post') {
