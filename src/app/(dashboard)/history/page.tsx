@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, Suspense } from 'react';
+import { useState, useEffect, useCallback, useRef, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { HistoryView } from '@/components/history/HistoryView';
 import { ChatHistoryView } from '@/components/history/ChatHistoryView';
@@ -42,6 +42,7 @@ function HistoryPageContent() {
   const [analyticsSummary, setAnalyticsSummary] = useState<AnalyticsSummary | null>(null);
   const [isSyncingAnalytics, setIsSyncingAnalytics] = useState(false);
   const [syncingPostId, setSyncingPostId] = useState<string | null>(null);
+  const autoSyncedKeyRef = useRef<Set<string>>(new Set());
 
   // Chat history pagination & search state
   const [sessions, setSessions] = useState<ChatSessionSummary[]>([]);
@@ -135,12 +136,37 @@ function HistoryPageContent() {
         const data = await res.json();
         if (data.summary) {
           setAnalyticsSummary(data.summary);
+          if (
+            data.summary.totalPublished > 0 &&
+            data.summary.totalPublished > data.summary.trackedPosts &&
+            !autoSyncedKeyRef.current.has(platformFilter)
+          ) {
+            autoSyncedKeyRef.current.add(platformFilter);
+            void fetch('/api/analytics', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                platform: platformFilter !== 'all' ? platformFilter : undefined,
+              }),
+            })
+              .then(async (syncRes) => {
+                if (!syncRes.ok) return;
+                const syncData = await syncRes.json().catch(() => null);
+                if (syncData?.summary) {
+                  setAnalyticsSummary(syncData.summary);
+                }
+                await fetchPostHistory();
+              })
+              .catch(() => {
+                // Quiet background sync; user can still trigger manual Sync Metrics
+              });
+          }
         }
       }
     } catch (error) {
       console.error('Failed to fetch analytics summary:', error);
     }
-  }, [platformFilter]);
+  }, [platformFilter, fetchPostHistory]);
 
   useEffect(() => {
     if (activeTab === 'posts') {

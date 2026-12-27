@@ -116,14 +116,14 @@ function hasAnyAnalyticsValue(post: PostWithRelations): boolean {
   const a = post.content?.analytics;
   if (!a) return false;
   return (
-    a.views !== null ||
-    a.impressions !== null ||
-    a.likes !== null ||
-    a.comments !== null ||
-    a.saves !== null ||
-    a.shares !== null ||
-    a.clicks !== null ||
-    a.outboundClicks !== null
+    typeof a.views === 'number' ||
+    typeof a.impressions === 'number' ||
+    typeof a.likes === 'number' ||
+    typeof a.comments === 'number' ||
+    typeof a.saves === 'number' ||
+    typeof a.shares === 'number' ||
+    typeof a.clicks === 'number' ||
+    typeof a.outboundClicks === 'number'
   );
 }
 
@@ -353,9 +353,23 @@ export function HistoryView({
               },
               {
                 label: 'Link Clicks',
-                value:
-                  (analyticsSummary?.totals.outboundClicks ?? 0) ||
-                  (analyticsSummary?.totals.clicks ?? 0),
+                value: (() => {
+                  const byPlatform = analyticsSummary?.byPlatform;
+                  if (byPlatform) {
+                    const pinClicks =
+                      byPlatform.PINTEREST.outboundClicks || byPlatform.PINTEREST.clicks;
+                    if (platformFilter === 'PINTEREST') return pinClicks;
+                    return (
+                      pinClicks +
+                      byPlatform.LINKEDIN.clicks +
+                      byPlatform.INSTAGRAM.clicks
+                    );
+                  }
+                  return (
+                    (analyticsSummary?.totals.outboundClicks ?? 0) ||
+                    (analyticsSummary?.totals.clicks ?? 0)
+                  );
+                })(),
                 icon: <MousePointerClick className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />,
               },
             ].map((stat, idx) => (

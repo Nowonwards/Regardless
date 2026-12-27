@@ -21,7 +21,7 @@ jest.mock('@/lib/prisma', () => ({
   },
 }));
 
-import { fetchPlatformPostAnalytics } from '@/lib/composio';
+import { fetchPlatformPostAnalytics, parsePinterestMetricsObject } from '@/lib/composio';
 import {
   computeAnalyticsSummary,
   extractPublishReference,
@@ -316,5 +316,187 @@ describe('Cross-platform post analytics', () => {
     expect(res.summary.totals.views).toBe(880);
     expect(res.summary.totals.outboundClicks).toBe(22);
     expect(res.posts[0].platformUrl).toBe('https://pinterest.com/pin/42/');
+  });
+
+  it('unwraps nested Composio Pinterest analytics response with reactions, comments, and PROCESSING note', async () => {
+    mockExecute.mockResolvedValueOnce({
+      data: {
+        analytics: {
+          all: {
+            daily_metrics: [
+              {
+                data_status: 'PROCESSING',
+                date: '2026-12-27',
+                metrics: { IMPRESSION: 0, OUTBOUND_CLICK: 0, PIN_CLICK: 0, SAVE: 0 },
+              },
+            ],
+            lifetime_metrics: { TOTAL_COMMENTS: 2, TOTAL_REACTIONS: 5 },
+            summary_metrics: { IMPRESSION: 0, OUTBOUND_CLICK: 0, PIN_CLICK: 0, SAVE: 0 },
+          },
+        },
+      },
+    });
+
+    const analytics = await fetchPlatformPostAnalytics('user-1', 'PINTEREST', 'pin-nested-1');
+    expect(mockExecute).toHaveBeenCalledWith(
+      'PINTEREST_GET_PIN_ANALYTICS',
+      expect.objectContaining({
+        pin_id: 'pin-nested-1',
+        metric_types: [
+          'IMPRESSION',
+          'PIN_CLICK',
+          'OUTBOUND_CLICK',
+          'SAVE',
+          'TOTAL_COMMENTS',
+          'TOTAL_REACTIONS',
+        ],
+      })
+    );
+    expect(analytics.source).toBe('live');
+    expect(analytics.views).toBe(0);
+    expect(analytics.likes).toBe(5);
+    expect(analytics.comments).toBe(2);
+    expect(analytics.saves).toBe(0);
+    expect(analytics.outboundClicks).toBe(0);
+    expect(analytics.note).toMatch(/processing today's metrics/i);
+  });
+
+  it('sums Pinterest daily_metrics when summary_metrics is missing and passes include_metrics to PINTEREST_GET_PIN fallback', async () => {
+    const parsed = parsePinterestMetricsObject({
+      analytics: {
+        all: {
+          daily_metrics: [
+            { metrics: { IMPRESSION: 120, SAVE: 3, PIN_CLICK: 5 } },
+            { metrics: { IMPRESSION: 80, SAVE: 2, OUTBOUND_CLICK: 4 } },
+          ],
+        },
+      },
+    });
+    expect(parsed).toEqual({ IMPRESSION: 200, SAVE: 5, PIN_CLICK: 5, OUTBOUND_CLICK: 4 });
+
+    mockExecute
+      .mockResolvedValueOnce({ error: 'no analytics' })
+      .mockResolvedValueOnce({ error: 'no analytics' })
+      .mockResolvedValueOnce({
+        data: {
+          url: 'https://www.pinterest.com/pin/pin-fallback/',
+          pin_metrics: {
+            lifetime_metrics: {
+              impression: 310,
+              save: 9,
+              total_reactions: 4,
+              total_comments: 1,
+            },
+          },
+        },
+      });
+
+    const fallback = await fetchPlatformPostAnalytics('user-1', 'PINTEREST', 'pin-fallback');
+    expect(mockExecute).toHaveBeenNthCalledWith(3, 'PINTEREST_GET_PIN', {
+      pin_id: 'pin-fallback',
+      include_metrics: true,
+    });
+    expect(fallback.source).toBe('live');
+    expect(fallback.views).toBe(310);
+    expect(fallback.saves).toBe(9);
+    expect(fallback.likes).toBe(4);
+    expect(fallback.comments).toBe(1);
+  });
+
+  it('ignores undefined metric fields when counting tracked posts and computes untruncated totals when limit < totalPosts', async () => {
+    const freshFetchedAt = new Date().toISOString();
+    const summary = computeAnalyticsSummary([
+      {
+        id: 'u1',
+        title: 'Undefined metrics post',
+        platform: 'PINTEREST',
+        status: 'POSTED',
+        publishedAt: new Date(),
+        content: {
+          analytics: {
+            platformPostId: 'pin-u1',
+            platformUrl: null,
+            fetchedAt: freshFetchedAt,
+            source: 'unavailable',
+          },
+        },
+      },
+    ]);
+    expect(summary.totalPublished).toBe(1);
+    expect(summary.trackedPosts).toBe(0);
+
+    const post1 = {
+      id: 'p-fresh',
+      title: 'Fresh Post',
+      platform: 'INSTAGRAM',
+      status: 'POSTED',
+      publishedAt: new Date('2026-12-27T12:00:00Z'),
+      content: {
+        format: 'carousel',
+        caption: 'Fresh',
+        slides: [],
+        hashtags: [],
+        altTexts: [],
+        analytics: {
+          views: 100,
+          impressions: 100,
+          reach: 90,
+          likes: 10,
+          comments: 2,
+          shares: 1,
+          saves: 5,
+          clicks: null,
+          outboundClicks: null,
+          engagementRate: 18,
+          platformPostId: 'ig-1',
+          platformUrl: null,
+          fetchedAt: freshFetchedAt,
+          source: 'live',
+        },
+      },
+      publishAttempts: [{ status: 'success', response: { postId: 'ig-1' } }],
+    };
+    const post2 = {
+      id: 'p-unsynced',
+      title: 'Unsynced Post',
+      platform: 'PINTEREST',
+      status: 'POSTED',
+      publishedAt: new Date('2026-12-27T11:00:00Z'),
+      content: { format: 'pin', caption: 'Pin', slides: [], hashtags: [], altTexts: [] },
+      publishAttempts: [{ status: 'success', response: { postId: 'pin-unsynced' } }],
+    };
+
+    mockPostFindMany.mockResolvedValue([post1, post2]);
+    mockPostFindFirst.mockImplementation(async (args: { where: { id: string } }) =>
+      args.where.id === 'p-unsynced' ? post2 : post1
+    );
+    mockExecute.mockImplementation(async (tool: string, args: { pin_id?: string }) => {
+      if (tool === 'PINTEREST_GET_PIN_ANALYTICS' && args.pin_id === 'pin-unsynced') {
+        return {
+          data: {
+            analytics: {
+              all: {
+                summary_metrics: { IMPRESSION: 400, SAVE: 12, PIN_CLICK: 18, OUTBOUND_CLICK: 7 },
+              },
+            },
+          },
+        };
+      }
+      if (tool === 'INSTAGRAM_GET_IG_MEDIA_INSIGHTS') {
+        return { data: { data: [{ name: 'views', values: [{ value: 100 }] }] } };
+      }
+      return { data: { like_count: 10, comments_count: 2 } };
+    });
+
+    const result = await syncUserAnalytics('user-1', { refresh: true, limit: 1 });
+    expect(mockPostFindMany).toHaveBeenCalledWith(
+      expect.not.objectContaining({ take: expect.anything() })
+    );
+    expect(result.summary.totalPublished).toBe(2);
+    expect(result.summary.trackedPosts).toBe(2);
+    expect(result.summary.totals.views).toBe(500);
+    expect(result.summary.totals.outboundClicks).toBe(7);
+    expect(result.posts).toHaveLength(1);
+    expect(mockPostFindFirst.mock.calls[0][0].where.id).toBe('p-unsynced');
   });
 });

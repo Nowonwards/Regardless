@@ -939,10 +939,18 @@ function parseInstagramInsightsMap(data: unknown): Record<string, number> {
   return metrics;
 }
 
-function parsePinterestMetricsObject(data: unknown): Record<string, number> {
+export function parsePinterestMetricsObject(data: unknown): Record<string, number> {
   const out: Record<string, number> = {};
   if (!data || typeof data !== 'object') return out;
   const rec = data as Record<string, unknown>;
+  const analyticsObj =
+    rec.analytics && typeof rec.analytics === 'object'
+      ? (rec.analytics as Record<string, unknown>)
+      : null;
+  const analyticsAll =
+    analyticsObj?.all && typeof analyticsObj.all === 'object'
+      ? (analyticsObj.all as Record<string, unknown>)
+      : null;
   const allObj = rec.all && typeof rec.all === 'object' ? (rec.all as Record<string, unknown>) : null;
   const pinMetrics =
     rec.pin_metrics && typeof rec.pin_metrics === 'object'
@@ -950,6 +958,8 @@ function parsePinterestMetricsObject(data: unknown): Record<string, number> {
       : null;
 
   const candidates = [
+    analyticsAll?.summary_metrics,
+    analyticsAll?.lifetime_metrics,
     allObj?.summary_metrics,
     allObj?.lifetime_metrics,
     rec.summary_metrics,
@@ -969,7 +979,54 @@ function parsePinterestMetricsObject(data: unknown): Record<string, number> {
       if (num !== null) out[key] = num;
     }
   }
+
+  if (Object.keys(out).length === 0) {
+    const dailyMetrics = Array.isArray(analyticsAll?.daily_metrics)
+      ? analyticsAll.daily_metrics
+      : Array.isArray(allObj?.daily_metrics)
+        ? allObj.daily_metrics
+        : [];
+    for (const entry of dailyMetrics) {
+      if (!entry || typeof entry !== 'object') continue;
+      const dayMetrics = (entry as Record<string, unknown>).metrics;
+      if (!dayMetrics || typeof dayMetrics !== 'object') continue;
+      for (const [k, v] of Object.entries(dayMetrics as Record<string, unknown>)) {
+        const key = k.toUpperCase();
+        const num = toOptionalNumber(v);
+        if (num !== null) {
+          out[key] = (out[key] ?? 0) + num;
+        }
+      }
+    }
+  }
+
   return out;
+}
+
+function hasPinterestProcessingMetrics(data: unknown): boolean {
+  if (!data || typeof data !== 'object') return false;
+  const rec = data as Record<string, unknown>;
+  const analyticsObj =
+    rec.analytics && typeof rec.analytics === 'object'
+      ? (rec.analytics as Record<string, unknown>)
+      : null;
+  const analyticsAll =
+    analyticsObj?.all && typeof analyticsObj.all === 'object'
+      ? (analyticsObj.all as Record<string, unknown>)
+      : null;
+  const allObj = rec.all && typeof rec.all === 'object' ? (rec.all as Record<string, unknown>) : null;
+  const dailyMetrics = Array.isArray(analyticsAll?.daily_metrics)
+    ? analyticsAll.daily_metrics
+    : Array.isArray(allObj?.daily_metrics)
+      ? allObj.daily_metrics
+      : [];
+
+  return dailyMetrics.some(
+    (entry) =>
+      entry &&
+      typeof entry === 'object' &&
+      (entry as Record<string, unknown>).data_status === 'PROCESSING'
+  );
 }
 
 function formatUtcDate(date: Date): string {
@@ -1114,6 +1171,7 @@ async function fetchPinterestAnalytics(
   const startDate = formatUtcDate(startDateObj);
   const endDate = formatUtcDate(now);
   let metrics: Record<string, number> = {};
+  let isProcessing = false;
   let resolvedUrl = platformUrl || `https://www.pinterest.com/pin/${platformPostId}/`;
 
   const analyticsAttempts: Array<Record<string, unknown>> = [
@@ -1121,13 +1179,20 @@ async function fetchPinterestAnalytics(
       pin_id: platformPostId,
       start_date: startDate,
       end_date: endDate,
-      metric_types: 'IMPRESSION,PIN_CLICK,OUTBOUND_CLICK,SAVE',
+      metric_types: [
+        'IMPRESSION',
+        'PIN_CLICK',
+        'OUTBOUND_CLICK',
+        'SAVE',
+        'TOTAL_COMMENTS',
+        'TOTAL_REACTIONS',
+      ],
     },
     {
       pin_id: platformPostId,
       start_date: startDate,
       end_date: endDate,
-      metric_types: ['IMPRESSION', 'PIN_CLICK', 'OUTBOUND_CLICK', 'SAVE'],
+      metric_types: 'IMPRESSION,PIN_CLICK,OUTBOUND_CLICK,SAVE,TOTAL_COMMENTS,TOTAL_REACTIONS',
     },
   ];
 
@@ -1135,6 +1200,9 @@ async function fetchPinterestAnalytics(
     try {
       const res = await session.execute('PINTEREST_GET_PIN_ANALYTICS', args);
       if (!res?.error && res?.data) {
+        if (hasPinterestProcessingMetrics(res.data)) {
+          isProcessing = true;
+        }
         metrics = parsePinterestMetricsObject(res.data);
         if (Object.keys(metrics).length > 0) break;
       }
@@ -1147,12 +1215,15 @@ async function fetchPinterestAnalytics(
     try {
       const pinRes = await session.execute('PINTEREST_GET_PIN', {
         pin_id: platformPostId,
-        pin_metrics: true,
+        include_metrics: true,
       });
       if (!pinRes?.error && pinRes?.data && typeof pinRes.data === 'object') {
         const pinData = pinRes.data as Record<string, unknown>;
         if (typeof pinData.url === 'string' && pinData.url) {
           resolvedUrl = pinData.url;
+        }
+        if (hasPinterestProcessingMetrics(pinData)) {
+          isProcessing = true;
         }
         metrics = parsePinterestMetricsObject(pinData);
       }
@@ -1165,10 +1236,22 @@ async function fetchPinterestAnalytics(
   const clicks = metrics.PIN_CLICK ?? metrics.PIN_CLICKS ?? metrics.CLICK ?? null;
   const outboundClicks = metrics.OUTBOUND_CLICK ?? metrics.OUTBOUND_CLICKS ?? null;
   const saves = metrics.SAVE ?? metrics.SAVES ?? null;
-  const likes = metrics.REACTION ?? metrics.REACTIONS ?? null;
-  const comments = metrics.COMMENT ?? metrics.COMMENTS ?? null;
+  const likes = metrics.TOTAL_REACTIONS ?? metrics.REACTION ?? metrics.REACTIONS ?? null;
+  const comments = metrics.TOTAL_COMMENTS ?? metrics.COMMENT ?? metrics.COMMENTS ?? null;
   const hasAny =
-    impressions !== null || clicks !== null || outboundClicks !== null || saves !== null;
+    impressions !== null ||
+    clicks !== null ||
+    outboundClicks !== null ||
+    saves !== null ||
+    likes !== null ||
+    comments !== null;
+
+  const isTracked = hasAny || isProcessing;
+  const note = isProcessing
+    ? "Pinterest is still processing today's metrics — counts update as Pinterest aggregates them."
+    : !hasAny
+      ? 'Pinterest analytics are not available yet for this Pin. Newly published Pins can take up to 24 hours to report metrics.'
+      : undefined;
 
   return {
     views: impressions,
@@ -1191,12 +1274,8 @@ async function fetchPinterestAnalytics(
     platformPostId,
     platformUrl: resolvedUrl,
     fetchedAt: new Date().toISOString(),
-    source: hasAny ? 'live' : 'unavailable',
-    ...(!hasAny
-      ? {
-          note: 'Pinterest analytics are not available yet for this Pin. Newly published Pins can take up to 24 hours to report metrics.',
-        }
-      : {}),
+    source: isTracked ? 'live' : 'unavailable',
+    ...(note ? { note } : {}),
   };
 }
 

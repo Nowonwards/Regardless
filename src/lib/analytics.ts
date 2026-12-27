@@ -11,7 +11,7 @@ import type {
 } from '@/types';
 
 export const ANALYTICS_CACHE_TTL_MS = 15 * 60 * 1000;
-const MAX_REFRESH_BATCH = 20;
+const MAX_REFRESH_BATCH = 25;
 
 interface PublishAttemptLike {
   status?: string;
@@ -137,15 +137,15 @@ export function computeAnalyticsSummary(posts: PostRecordLike[]): AnalyticsSumma
     }
 
     const hasMetric =
-      analytics.views !== null ||
-      analytics.impressions !== null ||
-      analytics.reach !== null ||
-      analytics.likes !== null ||
-      analytics.comments !== null ||
-      analytics.shares !== null ||
-      analytics.saves !== null ||
-      analytics.clicks !== null ||
-      analytics.outboundClicks !== null;
+      typeof analytics.views === 'number' ||
+      typeof analytics.impressions === 'number' ||
+      typeof analytics.reach === 'number' ||
+      typeof analytics.likes === 'number' ||
+      typeof analytics.comments === 'number' ||
+      typeof analytics.shares === 'number' ||
+      typeof analytics.saves === 'number' ||
+      typeof analytics.clicks === 'number' ||
+      typeof analytics.outboundClicks === 'number';
 
     if (hasMetric || analytics.source === 'live' || analytics.source === 'partial') {
       trackedPosts += 1;
@@ -324,7 +324,6 @@ export async function syncUserAnalytics(
 
   const posts = await prisma.post.findMany({
     where,
-    take: limit,
     orderBy: [{ publishedAt: 'desc' }, { createdAt: 'desc' }],
     include: {
       publishAttempts: { orderBy: { attemptedAt: 'desc' } },
@@ -333,13 +332,20 @@ export async function syncUserAnalytics(
 
   const mutablePosts = [...posts];
   if (options?.refresh) {
-    const refreshTargets = mutablePosts.slice(0, MAX_REFRESH_BATCH);
-    for (let i = 0; i < refreshTargets.length; i++) {
-      const target = refreshTargets[i];
+    const refreshIndices = mutablePosts
+      .map((post, idx) => {
+        const content = (post.content || {}) as Partial<PostContent>;
+        return { idx, stale: !isCacheFresh(content.analytics) };
+      })
+      .sort((a, b) => Number(b.stale) - Number(a.stale) || a.idx - b.idx)
+      .slice(0, MAX_REFRESH_BATCH);
+
+    for (const { idx } of refreshIndices) {
+      const target = mutablePosts[idx];
       const synced = await syncSinglePostAnalytics(userId, target.id, { forceRefresh: true });
       if (synced?.analytics) {
         const currentContent = (target.content || {}) as Record<string, unknown>;
-        mutablePosts[i] = {
+        mutablePosts[idx] = {
           ...target,
           content: {
             ...currentContent,
@@ -350,7 +356,7 @@ export async function syncUserAnalytics(
     }
   }
 
-  const records: PostAnalyticsRecord[] = mutablePosts.map((post) => {
+  const records: PostAnalyticsRecord[] = mutablePosts.slice(0, limit).map((post) => {
     const content = (post.content || {}) as Partial<PostContent>;
     const { platformPostId, platformUrl } = extractPublishReference({
       content,
