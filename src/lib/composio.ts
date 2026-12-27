@@ -403,6 +403,10 @@ async function publishInstagramContent(
         | string
         | number;
     } else {
+      const isCarousel = content.mediaUrls.length > 1 || content.mediaType === 'carousel';
+      const uploadToolSlug = isCarousel
+        ? 'INSTAGRAM_CREATE_CAROUSEL_CONTAINER'
+        : 'INSTAGRAM_POST_IG_USER_MEDIA';
       const uploadedFiles: Array<{ name: string; mimetype: string; s3key: string }> = [];
 
       for (let i = 0; i < content.mediaUrls.length; i++) {
@@ -413,7 +417,7 @@ async function publishInstagramContent(
 
         const uploaded = await composioClient.files.upload({
           file: tempPath,
-          toolSlug: 'INSTAGRAM_CREATE_CAROUSEL_CONTAINER',
+          toolSlug: uploadToolSlug,
           toolkitSlug: 'instagram',
         });
         (uploaded as { mimetype?: string }).mimetype = 'image/jpeg';
@@ -424,7 +428,7 @@ async function publishInstagramContent(
         throw new Error('No valid slide images found to publish to Instagram');
       }
 
-      if (uploadedFiles.length > 1 || content.mediaType === 'carousel') {
+      if (isCarousel) {
         const containerRes = await session.execute('INSTAGRAM_CREATE_CAROUSEL_CONTAINER', {
           ig_user_id: 'me',
           caption: fullCaption,
@@ -443,7 +447,6 @@ async function publishInstagramContent(
         const containerRes = await session.execute('INSTAGRAM_POST_IG_USER_MEDIA', {
           ig_user_id: 'me',
           caption: fullCaption,
-          media_type: 'IMAGE',
           image_file: uploadedFiles[0],
         });
 

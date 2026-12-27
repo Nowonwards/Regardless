@@ -147,6 +147,48 @@ describe('Composio publisher & platform formatting', () => {
     }
   });
 
+  it('publishes single-image Instagram posts without media_type and uploads with INSTAGRAM_POST_IG_USER_MEDIA', async () => {
+    mockSessionExecute
+      .mockResolvedValueOnce({ data: { id: 'img-container-1' } })
+      .mockResolvedValueOnce({ data: { id: 'img-media-2', permalink: 'https://instagram.com/p/xyz' } });
+
+    const result = await publishToPlatform('user-1', 'INSTAGRAM', {
+      caption: 'Meet Gemini 4 Neon',
+      mediaUrls: [tinyPngDataUrl],
+      mediaType: 'image',
+      hashtags: ['GeminiNeon'],
+    });
+
+    expect(mockFilesUpload).toHaveBeenCalledWith(
+      expect.objectContaining({
+        toolSlug: 'INSTAGRAM_POST_IG_USER_MEDIA',
+        toolkitSlug: 'instagram',
+      })
+    );
+    expect(mockSessionExecute).toHaveBeenNthCalledWith(
+      1,
+      'INSTAGRAM_POST_IG_USER_MEDIA',
+      expect.objectContaining({
+        ig_user_id: 'me',
+        image_file: expect.objectContaining({ mimetype: 'image/jpeg' }),
+      })
+    );
+    const firstCallPayload = mockSessionExecute.mock.calls[0][1];
+    expect(firstCallPayload).not.toHaveProperty('media_type');
+    expect(mockSessionExecute).toHaveBeenNthCalledWith(
+      2,
+      'INSTAGRAM_POST_IG_USER_MEDIA_PUBLISH',
+      expect.objectContaining({
+        ig_user_id: 'me',
+        creation_id: 'img-container-1',
+      })
+    );
+    expect(result).toEqual({
+      postId: 'img-media-2',
+      url: 'https://instagram.com/p/xyz',
+    });
+  });
+
   it('publishes LinkedIn video posts using LINKEDIN_CREATE_VIDEO_POST', async () => {
     const originalFetch = global.fetch;
     global.fetch = jest.fn().mockResolvedValue({
