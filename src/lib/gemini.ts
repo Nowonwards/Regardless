@@ -659,6 +659,10 @@ function isUnsupportedThinkingError(status: number, body: string): boolean {
   return lower.includes('thinking') || lower.includes('thinkingconfig');
 }
 
+function isFallbackableGeminiModelError(status: number): boolean {
+  return status === 429 || status === 404 || status === 403 || status === 503;
+}
+
 /**
  * Generates a complete text response using Google Gemini's direct REST API.
  */
@@ -675,10 +679,10 @@ export async function generateDirectGeminiText(
   }
 ): Promise<string> {
   const apiKey = options.apiKey.trim();
-  const model = options.model?.trim() || DEFAULT_GEMINI_TEXT_MODEL;
+  const requestedModel = options.model?.trim() || DEFAULT_GEMINI_TEXT_MODEL;
   const payload = toGeminiPayload(messages);
 
-  const buildBody = (includeThinkingConfig: boolean) => {
+  const buildBody = (targetModel: string, includeThinkingConfig: boolean) => {
     const generationConfig: Record<string, unknown> = {};
     if (typeof options.temperature === 'number') {
       generationConfig.temperature = options.temperature;
@@ -689,7 +693,7 @@ export async function generateDirectGeminiText(
     if (options.responseMimeType) {
       generationConfig.responseMimeType = options.responseMimeType;
     }
-    if (includeThinkingConfig && options.disableThinking && supportsThinking(model)) {
+    if (includeThinkingConfig && options.disableThinking && supportsThinking(targetModel)) {
       generationConfig.thinkingConfig = { thinkingBudget: 0 };
     }
 
@@ -699,37 +703,55 @@ export async function generateDirectGeminiText(
     });
   };
 
-  const url = `${GEMINI_API_BASE}/models/${encodeURIComponent(model)}:generateContent`;
-  let res = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-goog-api-key': apiKey,
-    },
-    body: buildBody(true),
-    signal: options.signal,
-  });
+  const executeForModel = async (targetModel: string): Promise<Response> => {
+    const url = `${GEMINI_API_BASE}/models/${encodeURIComponent(targetModel)}:generateContent`;
+    let res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
+      body: buildBody(targetModel, true),
+      signal: options.signal,
+    });
 
-  if (!res.ok) {
-    const errBody = await res.text().catch(() => '');
-    if (options.disableThinking && isUnsupportedThinkingError(res.status, errBody)) {
-      res = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-        },
-        body: buildBody(false),
-        signal: options.signal,
-      });
-    } else {
-      throw new Error(formatGeminiError(res.status, errBody, model));
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => '');
+      if (options.disableThinking && isUnsupportedThinkingError(res.status, errBody)) {
+        res = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: buildBody(targetModel, false),
+          signal: options.signal,
+        });
+      } else {
+        return new Response(errBody, { status: res.status, statusText: res.statusText });
+      }
     }
+    return res;
+  };
+
+  let activeModel = requestedModel;
+  let res = await executeForModel(activeModel);
+
+  if (
+    !res.ok &&
+    activeModel !== DEFAULT_GEMINI_TEXT_MODEL &&
+    isFallbackableGeminiModelError(res.status)
+  ) {
+    console.warn(
+      `[Gemini] Model "${activeModel}" unavailable (HTTP ${res.status}); falling back to "${DEFAULT_GEMINI_TEXT_MODEL}".`
+    );
+    activeModel = DEFAULT_GEMINI_TEXT_MODEL;
+    res = await executeForModel(activeModel);
   }
 
   if (!res.ok) {
-    const retryErr = await res.text().catch(() => '');
-    throw new Error(formatGeminiError(res.status, retryErr, model));
+    const errText = await res.text().catch(() => '');
+    throw new Error(formatGeminiError(res.status, errText, activeModel));
   }
 
   const data = await res.json();
@@ -755,11 +777,11 @@ export async function streamDirectGeminiText(
   onThinking?: (thinkingDelta: string) => void
 ): Promise<string> {
   const apiKey = options.apiKey.trim();
-  const model = options.model?.trim() || DEFAULT_GEMINI_TEXT_MODEL;
+  const requestedModel = options.model?.trim() || DEFAULT_GEMINI_TEXT_MODEL;
   const payload = toGeminiPayload(messages);
-  const wantThoughts = options.think !== false && supportsThinking(model);
 
-  const buildBody = (withThinking: boolean) => {
+  const buildBody = (targetModel: string, withThinking: boolean) => {
+    const wantThoughts = options.think !== false && supportsThinking(targetModel);
     const generationConfig: Record<string, unknown> = {};
     if (typeof options.temperature === 'number') {
       generationConfig.temperature = options.temperature;
@@ -777,32 +799,51 @@ export async function streamDirectGeminiText(
     });
   };
 
-  const url = `${GEMINI_API_BASE}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
-  let res = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-goog-api-key': apiKey,
-    },
-    body: buildBody(true),
-    signal: options.signal,
-  });
+  const executeStreamForModel = async (targetModel: string): Promise<Response> => {
+    const wantThoughts = options.think !== false && supportsThinking(targetModel);
+    const url = `${GEMINI_API_BASE}/models/${encodeURIComponent(targetModel)}:streamGenerateContent?alt=sse`;
+    let res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
+      body: buildBody(targetModel, true),
+      signal: options.signal,
+    });
 
-  if (!res.ok) {
-    const errBody = await res.text().catch(() => '');
-    if (wantThoughts && isUnsupportedThinkingError(res.status, errBody)) {
-      res = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-        },
-        body: buildBody(false),
-        signal: options.signal,
-      });
-    } else {
-      throw new Error(formatGeminiError(res.status, errBody, model));
+    if (!res.ok) {
+      const errBody = await res.text().catch(() => '');
+      if (wantThoughts && isUnsupportedThinkingError(res.status, errBody)) {
+        res = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: buildBody(targetModel, false),
+          signal: options.signal,
+        });
+      } else {
+        return new Response(errBody, { status: res.status, statusText: res.statusText });
+      }
     }
+    return res;
+  };
+
+  let model = requestedModel;
+  let res = await executeStreamForModel(model);
+
+  if (
+    !res.ok &&
+    model !== DEFAULT_GEMINI_TEXT_MODEL &&
+    isFallbackableGeminiModelError(res.status)
+  ) {
+    console.warn(
+      `[Gemini] Model "${model}" unavailable (HTTP ${res.status}); falling back to "${DEFAULT_GEMINI_TEXT_MODEL}".`
+    );
+    model = DEFAULT_GEMINI_TEXT_MODEL;
+    res = await executeStreamForModel(model);
   }
 
   if (!res.ok) {

@@ -5,6 +5,7 @@ import {
   formatGeminiError,
   generateDirectGeminiImage,
   generateDirectGeminiSpeech,
+  generateDirectGeminiText,
   generateDirectGeminiVideo,
   generateReelWithDirectGemini,
   listGeminiModels,
@@ -265,6 +266,84 @@ describe('Direct Gemini REST client & model discovery', () => {
     expect(thoughts.join('')).toBe('Planning hooks...');
     expect(chunks.join('')).toBe('Here are 3 ideas.');
     expect(result).toBe('Here are 3 ideas.');
+  });
+
+  it('falls back to gemini-3.5-flash-lite when primary model returns 429 in generateDirectGeminiText', async () => {
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 429,
+        text: async () =>
+          JSON.stringify({
+            error: {
+              message:
+                'Quota exceeded for metric: generate_content_free_tier_requests, limit: 0',
+            },
+          }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [{ content: { parts: [{ text: '{"overallScore":94}' }] } }],
+        }),
+      });
+    global.fetch = fetchMock as any;
+
+    const text = await generateDirectGeminiText([{ role: 'user', content: 'Score draft' }], {
+      apiKey: 'AIzaTestFallback',
+      model: 'gemini-2.5-flash-lite',
+      responseMimeType: 'application/json',
+    });
+
+    expect(text).toBe('{"overallScore":94}');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(String(fetchMock.mock.calls[0][0])).toContain('/models/gemini-2.5-flash-lite:generateContent');
+    expect(String(fetchMock.mock.calls[1][0])).toContain('/models/gemini-3.5-flash-lite:generateContent');
+  });
+
+  it('falls back to gemini-3.5-flash-lite when primary model returns 429 in streamDirectGeminiText', async () => {
+    const encoder = new TextEncoder();
+    const ssePayload = [
+      'data: {"candidates":[{"content":{"parts":[{"text":"Fallback stream ok"}]}}]}',
+      '',
+      'data: [DONE]',
+      '',
+    ].join('\n');
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode(ssePayload));
+        controller.close();
+      },
+    });
+
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 429,
+        text: async () => JSON.stringify({ error: { message: 'Free tier limit: 0' } }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        body: stream,
+      });
+    global.fetch = fetchMock as any;
+
+    const chunks: string[] = [];
+    const result = await streamDirectGeminiText(
+      [{ role: 'user', content: 'Hello' }],
+      { apiKey: 'AIzaStreamFallback', model: 'gemini-2.5-flash-lite' },
+      (chunk) => chunks.push(chunk)
+    );
+
+    expect(result).toBe('Fallback stream ok');
+    expect(chunks.join('')).toBe('Fallback stream ok');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(String(fetchMock.mock.calls[0][0])).toContain('/models/gemini-2.5-flash-lite:streamGenerateContent');
+    expect(String(fetchMock.mock.calls[1][0])).toContain('/models/gemini-3.5-flash-lite:streamGenerateContent');
   });
 
   it('generates and persists images via both Gemini generateContent inlineData and Imagen predict', async () => {
