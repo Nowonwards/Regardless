@@ -71,24 +71,61 @@ const CLAIM_META: Record<
   },
 };
 
-function ScoreMeter({ label, score }: { label: string; score: number }) {
+const DIMENSION_DEFINITIONS = {
+  factualAccuracy: {
+    label: 'Accuracy',
+    definition: 'Are claims, product names, stats, and dates free of errors or contradictions?',
+  },
+  promptRelevance: {
+    label: 'Relevance',
+    definition: 'Does the draft stay focused on your original prompt and goal?',
+  },
+  sourceGrounding: {
+    label: 'Grounding',
+    definition: 'How well are specific factual claims backed by the attached web sources?',
+  },
+  platformFit: {
+    label: 'Platform Fit',
+    definition: 'Does it match the target channel format, copy limit, and hashtag rules?',
+  },
+} as const;
+
+function ScoreMeter({
+  label,
+  score,
+  definition,
+  reason,
+}: {
+  label: string;
+  score: number;
+  definition: string;
+  reason?: string;
+}) {
   const clamped = Math.max(0, Math.min(100, Math.round(score)));
   const barColor =
-    clamped >= 80
+    clamped >= 90
       ? 'bg-emerald-500'
-      : clamped >= 65
-        ? 'bg-amber-500'
-        : 'bg-destructive';
+      : clamped >= 80
+        ? 'bg-emerald-500/80'
+        : clamped >= 65
+          ? 'bg-amber-500'
+          : 'bg-destructive';
 
   return (
-    <div className="p-2.5 border border-border bg-card space-y-1.5">
+    <div className="p-3 border border-border bg-card space-y-1.5 flex flex-col">
       <div className="flex items-center justify-between text-[11px] font-mono">
-        <span className="text-muted-foreground uppercase tracking-wider">{label}</span>
-        <span className="font-bold text-foreground tabular-nums">{clamped}</span>
+        <span className="text-foreground font-bold uppercase tracking-wider">{label}</span>
+        <span className="font-bold text-foreground tabular-nums">{clamped}/100</span>
       </div>
       <div className="h-1.5 w-full bg-muted overflow-hidden">
         <div className={cn('h-full transition-all', barColor)} style={{ width: `${clamped}%` }} />
       </div>
+      <p className="text-[11px] text-muted-foreground leading-snug pt-0.5">{definition}</p>
+      {reason && (
+        <p className="text-[11px] text-foreground/90 leading-snug border-t border-border/60 pt-1.5 mt-auto">
+          {reason}
+        </p>
+      )}
     </div>
   );
 }
@@ -111,15 +148,10 @@ export function CritiquePanel({
         <div className="space-y-1">
           <h3 className="text-sm font-bold text-foreground">No fact-check run yet</h3>
           <p className="text-xs text-muted-foreground max-w-md mx-auto">
-            Verify claims, statistics, prompt relevance, and platform fit against your saved Tavily sources and live web checks.
+            Verify claims, statistics, prompt relevance, and platform fit against your saved Tavily sources and live web checks. Target band for AI drafts is 90–100.
           </p>
         </div>
-        <Button
-          size="sm"
-          onClick={onRecheck}
-          disabled={isBusy}
-          className="gap-1.5 rounded-none"
-        >
+        <Button size="sm" onClick={onRecheck} disabled={isBusy} className="gap-1.5 rounded-none">
           {isChecking ? (
             <>
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -144,8 +176,49 @@ export function CritiquePanel({
 
   return (
     <div className="space-y-4">
+      {/* Incomplete Run Notice (prevents fake 75/100 confusion) */}
+      {critique.incomplete && (
+        <div className="p-3.5 border-2 border-amber-600/50 bg-amber-500/10 text-foreground flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-0.5 text-xs">
+            <p className="font-mono font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              Incomplete Fact Check — Placeholder Scores Shown
+            </p>
+            <p className="text-muted-foreground leading-snug">
+              The AI claim check couldn&apos;t finish parsing its response
+              {critique.incompleteReason ? ` (${critique.incompleteReason})` : ''}. The 75 Accuracy / Grounding numbers are defaults — not a verdict that your post is false.
+            </p>
+          </div>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={onRecheck}
+            disabled={isBusy}
+            className="gap-1.5 text-xs rounded-none border-amber-600/60 shrink-0 shadow-none"
+          >
+            {isChecking ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+            Retry Fact Check
+          </Button>
+        </div>
+      )}
+
+      {/* Auto-Fix Change Summary */}
+      {critique.lastFixSummary && critique.lastFixSummary.length > 0 && (
+        <div className="p-3.5 border-2 border-emerald-600/40 bg-emerald-500/10 space-y-1.5">
+          <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5">
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+            What Auto-Fix Updated
+          </p>
+          <ul className="list-disc list-inside text-xs text-foreground/90 space-y-0.5">
+            {critique.lastFixSummary.map((item, idx) => (
+              <li key={idx}>{item}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {/* Header summary */}
-      <div className="p-4 border-2 border-border bg-card space-y-3">
+      <div className="p-4 border-2 border-border bg-card space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center flex-wrap gap-2">
             <Badge
@@ -161,6 +234,9 @@ export function CritiquePanel({
             <span className="font-mono text-lg font-black tabular-nums text-foreground">
               {critique.overallScore}
               <span className="text-xs text-muted-foreground font-normal">/100</span>
+            </span>
+            <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground border border-border px-2 py-0.5 bg-surface">
+              Target 90–100 · Pass ≥ 80
             </span>
             {critique.autoRevised && (
               <Badge
@@ -178,7 +254,7 @@ export function CritiquePanel({
               variant="outline"
               onClick={onRecheck}
               disabled={isBusy}
-              className="gap-1.5 text-xs rounded-none h-8"
+              className="gap-1.5 text-xs rounded-none h-8 shadow-none"
             >
               {isChecking ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -207,11 +283,31 @@ export function CritiquePanel({
 
         <p className="text-xs text-foreground/90 leading-relaxed">{critique.summary}</p>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          <ScoreMeter label="Accuracy" score={critique.factualAccuracy} />
-          <ScoreMeter label="Relevance" score={critique.promptRelevance} />
-          <ScoreMeter label="Grounding" score={critique.sourceGrounding} />
-          <ScoreMeter label="Platform Fit" score={critique.platformFit} />
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <ScoreMeter
+            label={DIMENSION_DEFINITIONS.factualAccuracy.label}
+            score={critique.factualAccuracy}
+            definition={DIMENSION_DEFINITIONS.factualAccuracy.definition}
+            reason={critique.dimensionReasons?.factualAccuracy}
+          />
+          <ScoreMeter
+            label={DIMENSION_DEFINITIONS.promptRelevance.label}
+            score={critique.promptRelevance}
+            definition={DIMENSION_DEFINITIONS.promptRelevance.definition}
+            reason={critique.dimensionReasons?.promptRelevance}
+          />
+          <ScoreMeter
+            label={DIMENSION_DEFINITIONS.sourceGrounding.label}
+            score={critique.sourceGrounding}
+            definition={DIMENSION_DEFINITIONS.sourceGrounding.definition}
+            reason={critique.dimensionReasons?.sourceGrounding}
+          />
+          <ScoreMeter
+            label={DIMENSION_DEFINITIONS.platformFit.label}
+            score={critique.platformFit}
+            definition={DIMENSION_DEFINITIONS.platformFit.definition}
+            reason={critique.dimensionReasons?.platformFit}
+          />
         </div>
 
         <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono text-muted-foreground">
@@ -231,7 +327,9 @@ export function CritiquePanel({
         </h4>
         {critique.claims.length === 0 ? (
           <p className="text-xs text-muted-foreground border border-border bg-surface/40 p-3">
-            No specific factual claims were extracted for this draft.
+            {critique.incomplete
+              ? 'Claims could not be extracted because the AI critique run did not finish.'
+              : 'No specific factual claims were extracted for this draft.'}
           </p>
         ) : (
           <div className="space-y-2">
@@ -305,7 +403,8 @@ export function CritiquePanel({
                 <p className="text-xs font-medium text-foreground">{issue.message}</p>
                 {issue.suggestion && (
                   <p className="text-[11px] text-muted-foreground">
-                    <span className="font-mono font-bold text-foreground">Fix:</span> {issue.suggestion}
+                    <span className="font-mono font-bold text-foreground">Fix:</span>{' '}
+                    {issue.suggestion}
                   </p>
                 )}
               </div>

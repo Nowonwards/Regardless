@@ -317,7 +317,7 @@ describe('Post critique and fact-verification engine', () => {
     expect(mockGenerateTextWithRouting).toHaveBeenCalledTimes(1);
   });
 
-  it('falls back gracefully when LLM returns malformed JSON', async () => {
+  it('marks genuine malformed JSON as incomplete with clear reason', async () => {
     process.env.TAVILY_API_KEY = '';
     mockGenerateTextWithRouting.mockResolvedValueOnce('Sorry, I cannot output JSON right now.');
 
@@ -333,8 +333,63 @@ describe('Post critique and fact-verification engine', () => {
       userId: 'user-1',
     });
 
+    expect(critique.incomplete).toBe(true);
+    expect(critique.incompleteReason).toBeTruthy();
     expect(critique.verdict).toBe('NEEDS_REVISION');
     expect(critique.issues.some((i) => i.category === 'platform_fit')).toBe(true);
     expect(critique.verifiedSources).toHaveLength(1);
+    expect(mockGenerateTextWithRouting).toHaveBeenCalledWith(
+      expect.any(Array),
+      FAKE_CREDS,
+      expect.objectContaining({ responseMimeType: 'application/json' })
+    );
+  });
+
+  it('tolerantly parses trailing commas, null notes, string scores, lowercase enums, and dimensionReasons', async () => {
+    process.env.TAVILY_API_KEY = '';
+    mockGenerateTextWithRouting.mockResolvedValueOnce(`\`\`\`json
+{
+  "overallScore": "93",
+  "factualAccuracy": "95",
+  "promptRelevance": "94",
+  "sourceGrounding": "90",
+  "platformFit": "92",
+  "summary": "Accurate workflow guide with no fabricated stats.",
+  "dimensionReasons": {
+    "factualAccuracy": "All product details match official docs.",
+    "promptRelevance": "Directly answers the URL-to-carousel prompt.",
+    "sourceGrounding": "Backed by attached release documentation.",
+    "platformFit": "Fits Instagram carousel copy and hashtag limits.",
+  },
+  "claims": [
+    {
+      "claim": "Supports 1M context tokens",
+      "location": "Slide 1",
+      "status": "verified",
+      "sourceUrl": "https://example.com/release",
+      "note": null,
+    },
+  ],
+  "issues": null,
+}
+\`\`\``);
+
+    const critique = await critiquePostDraft({
+      title: 'Release Breakdown',
+      content: SAMPLE_DRAFT,
+      platform: 'INSTAGRAM',
+      existingSources: BASE_SOURCES,
+      aiCreds: FAKE_CREDS,
+      userId: 'user-1',
+    });
+
+    expect(critique.incomplete).toBe(false);
+    expect(critique.verdict).toBe('PASS');
+    expect(critique.overallScore).toBe(93);
+    expect(critique.factualAccuracy).toBe(95);
+    expect(critique.claims).toHaveLength(1);
+    expect(critique.claims[0].status).toBe('VERIFIED');
+    expect(critique.claims[0].note).toBe('');
+    expect(critique.dimensionReasons?.factualAccuracy).toContain('official docs');
   });
 });

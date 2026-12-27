@@ -15,6 +15,7 @@ export interface TextRoutingOptions {
   purpose?: 'chat' | 'draft' | 'fast';
   temperature?: number;
   maxOutputTokens?: number;
+  responseMimeType?: string;
   think?: boolean;
   signal?: AbortSignal;
 }
@@ -115,6 +116,7 @@ export async function generateTextWithRouting(
           model: resolveGeminiModelForPurpose(creds, purpose),
           temperature: options.temperature,
           maxOutputTokens: options.maxOutputTokens,
+          responseMimeType: options.responseMimeType,
           disableThinking: purpose === 'fast',
           signal: options.signal,
         });

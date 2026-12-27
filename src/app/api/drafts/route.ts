@@ -4,7 +4,9 @@ import { prisma } from '@/lib/prisma';
 import { createDraftGenerationPrompt, createRevisionPrompt } from '@/lib/agents/prompts';
 import { getResolvedAiCredentials } from '@/lib/ai-config';
 import { generateTextWithRouting } from '@/lib/ai-text';
-import { parseCreativeDirection } from '@/lib/creative-direction';
+import { parseCreativeDirection, getPlatformSlideAspectRatio } from '@/lib/creative-direction';
+import { buildSlideOgImageUrl, renderSlideImageBuffer } from '@/lib/og/slide-generator';
+import { saveAssetFile } from '@/lib/storage/local-storage';
 import { inferBrandAndMoodDirection } from '@/lib/brand-dna';
 import { mapWithConcurrency } from '@/lib/async-utils';
 import { reconcileStaleReelStatus } from '@/lib/video/reel-queue';
@@ -27,6 +29,101 @@ import {
   linkStorageAssetsToPost,
 } from '@/lib/storage/cloudinary';
 import { hasConnectedCloudStorage } from '@/lib/storage/provider';
+
+async function rerenderChangedSlides(params: {
+  previousSlides: PostContent['slides'];
+  nextSlides: PostContent['slides'];
+  content: PostContent;
+  postTitle: string;
+  platform: Platform;
+  userId: string;
+  postId: string;
+}): Promise<{ slides: PostContent['slides']; changedSlideNumbers: number[] }> {
+  const { previousSlides, nextSlides, content, postTitle, platform, userId, postId } = params;
+  if (content.format === 'text' || !Array.isArray(nextSlides) || nextSlides.length === 0) {
+    return { slides: nextSlides, changedSlideNumbers: [] };
+  }
+
+  const changedSlideNumbers: number[] = [];
+  const hasCloudStorage = await hasConnectedCloudStorage(userId);
+  const direction = parseCreativeDirection(content.creativeDirection);
+  const aspectRatio = getPlatformSlideAspectRatio(platform, content.format);
+  const updatedSlides = [...nextSlides];
+
+  for (let idx = 0; idx < updatedSlides.length; idx++) {
+    const prev = previousSlides[idx];
+    const next = updatedSlides[idx];
+    const prevHeadline = (prev?.headline || '').trim();
+    const nextHeadline = (next?.headline || '').trim();
+    const prevBody = (prev?.body || prev?.text || '').trim();
+    const nextBody = (next?.body || next?.text || '').trim();
+    const copyChanged = !prev || prevHeadline !== nextHeadline || prevBody !== nextBody;
+
+    if (!copyChanged) continue;
+    changedSlideNumbers.push(idx + 1);
+
+    const headline = nextHeadline || (idx === 0 ? postTitle : `Takeaway ${idx + 1}`);
+    const take = nextBody;
+
+    let renderedUrl: string | null = null;
+    if (hasCloudStorage) {
+      try {
+        const pngBuffer = await renderSlideImageBuffer({
+          headline,
+          take,
+          slideNumber: idx + 1,
+          totalSlides: updatedSlides.length,
+          handle: direction.handle || '@regardless.ai',
+          direction,
+          aspectRatio,
+          layout: next.layout,
+          kicker: next.kicker,
+          metricValue: next.metricValue,
+          metricLabel: next.metricLabel,
+          bentoItems: next.bentoItems,
+        });
+        const stored = await saveAssetFile(
+          'uploads',
+          `og-slide-${Date.now()}-${idx + 1}.png`,
+          pngBuffer,
+          {
+            userId,
+            postId,
+            kind: 'slide',
+            slideNumber: idx + 1,
+            label: headline,
+            mimeType: 'image/png',
+          }
+        );
+        renderedUrl = stored.publicUrl;
+      } catch (err) {
+        console.warn(`[Drafts] Slide ${idx + 1} re-render PNG upload failed:`, err);
+      }
+    }
+
+    updatedSlides[idx] = {
+      ...next,
+      imageUrl:
+        renderedUrl ||
+        buildSlideOgImageUrl({
+          headline,
+          take,
+          slideNumber: idx + 1,
+          totalSlides: updatedSlides.length,
+          handle: direction.handle || '@regardless.ai',
+          direction,
+          aspectRatio,
+          layout: next.layout,
+          kicker: next.kicker,
+          metricValue: next.metricValue,
+          metricLabel: next.metricLabel,
+          bentoItems: next.bentoItems,
+        }),
+    };
+  }
+
+  return { slides: updatedSlides, changedSlideNumbers };
+}
 
 async function recoverSessionGrounding(
   sessionId: string | null | undefined
@@ -588,6 +685,7 @@ export async function PATCH(request: NextRequest) {
       }
 
       const aiCreds = await getResolvedAiCredentials(userId);
+      const currentContent = (post.content || {}) as unknown as PostContent;
       const prompt = createRevisionPrompt(post.content as unknown as Record<string, unknown>, feedback, post.platform);
       const response = await generateTextWithRouting(prompt, aiCreds, {
         userId,
@@ -595,7 +693,39 @@ export async function PATCH(request: NextRequest) {
         temperature: 0.7,
       });
       const jsonMatch = response.match(/\{[\s\S]*\}/);
-      const revisedContent = JSON.parse(jsonMatch ? jsonMatch[0] : response) as PostContent;
+      const rawRevised = JSON.parse(jsonMatch ? jsonMatch[0] : response) as PostContent;
+
+      const { slides: syncedSlides, changedSlideNumbers } = await rerenderChangedSlides({
+        previousSlides: Array.isArray(currentContent.slides) ? currentContent.slides : [],
+        nextSlides: Array.isArray(rawRevised.slides) ? rawRevised.slides : [],
+        content: {
+          ...currentContent,
+          ...rawRevised,
+          format: rawRevised.format || currentContent.format,
+        },
+        postTitle: post.title,
+        platform: post.platform as Platform,
+        userId,
+        postId,
+      });
+
+      const nextSlideStatuses = { ...(currentContent.assetStatus?.slides || {}) };
+      const nowIso = new Date().toISOString();
+      changedSlideNumbers.forEach((num) => {
+        const slideObj = syncedSlides[num - 1];
+        if (slideObj?.id) {
+          nextSlideStatuses[slideObj.id] = { status: 'ready', updatedAt: nowIso };
+        }
+      });
+
+      const revisedContent: PostContent = {
+        ...rawRevised,
+        slides: syncedSlides,
+        assetStatus: {
+          ...(currentContent.assetStatus || {}),
+          slides: nextSlideStatuses,
+        },
+      };
 
       const newVersion = post.currentVersion + 1;
       const updatedPost = await prisma.post.update({
@@ -981,6 +1111,11 @@ Slides Context: ${JSON.stringify(currentContent.slides?.map((s) => ({ headline: 
           enableExtraSearch: true,
         }));
 
+      const previousScore = currentContent.critique?.overallScore;
+      const previousCaption = (currentContent.caption || '').trim();
+      const previousHashtags = (currentContent.hashtags || []).join(' ').trim();
+      const previousSlides = Array.isArray(currentContent.slides) ? currentContent.slides : [];
+
       const revisedContent = await reviseDraftFromCritique({
         title: post.title,
         content: currentContent,
@@ -991,9 +1126,37 @@ Slides Context: ${JSON.stringify(currentContent.slides?.map((s) => ({ headline: 
         userId,
       });
 
+      const { slides: syncedSlides, changedSlideNumbers } = await rerenderChangedSlides({
+        previousSlides,
+        nextSlides: Array.isArray(revisedContent.slides) ? revisedContent.slides : [],
+        content: revisedContent,
+        postTitle: post.title,
+        platform: post.platform as Platform,
+        userId,
+        postId,
+      });
+
+      const nextSlideStatuses = { ...(currentContent.assetStatus?.slides || {}) };
+      const nowIso = new Date().toISOString();
+      changedSlideNumbers.forEach((num) => {
+        const slideObj = syncedSlides[num - 1];
+        if (slideObj?.id) {
+          nextSlideStatuses[slideObj.id] = { status: 'ready', updatedAt: nowIso };
+        }
+      });
+
+      const syncedDraft: PostContent = {
+        ...revisedContent,
+        slides: syncedSlides,
+        assetStatus: {
+          ...(currentContent.assetStatus || {}),
+          slides: nextSlideStatuses,
+        },
+      };
+
       const reScored = await critiquePostDraft({
         title: post.title,
-        content: revisedContent,
+        content: syncedDraft,
         platform: post.platform as Platform,
         userPrompt,
         existingSources: baseCritique.verifiedSources,
@@ -1002,14 +1165,34 @@ Slides Context: ${JSON.stringify(currentContent.slides?.map((s) => ({ headline: 
         enableExtraSearch: false,
       });
 
+      const fixSummary: string[] = [];
+      if (changedSlideNumbers.length > 0) {
+        fixSummary.push(
+          `Updated copy & re-rendered visual for Slide${changedSlideNumbers.length > 1 ? 's' : ''} ${changedSlideNumbers.join(', ')}`
+        );
+      }
+      if ((syncedDraft.caption || '').trim() !== previousCaption) {
+        fixSummary.push('Refined caption copy to align with verified facts');
+      }
+      if ((syncedDraft.hashtags || []).join(' ').trim() !== previousHashtags) {
+        fixSummary.push('Updated hashtags for platform fit');
+      }
+      if (typeof previousScore === 'number') {
+        fixSummary.push(`Fact score updated: ${previousScore} → ${reScored.overallScore}`);
+      }
+      if (fixSummary.length === 0) {
+        fixSummary.push('No copy changes were required — re-verified against sources.');
+      }
+
       const finalContent: PostContent = {
-        ...revisedContent,
+        ...syncedDraft,
         sources: reScored.verifiedSources,
         ...(userPrompt ? { sourcePrompt: userPrompt } : {}),
         critique: {
           ...reScored,
           extraVerificationQueries: baseCritique.extraVerificationQueries,
           autoRevised: true,
+          lastFixSummary: fixSummary,
         },
       };
 
@@ -1024,7 +1207,7 @@ Slides Context: ${JSON.stringify(currentContent.slides?.map((s) => ({ headline: 
             create: {
               version: newVersion,
               content: finalContent as unknown as Prisma.InputJsonValue,
-              feedback: 'Applied AI critique fact-check fixes',
+              feedback: `Applied AI critique fact-check fixes (${fixSummary[0]})`,
             },
           },
         },
@@ -1035,6 +1218,7 @@ Slides Context: ${JSON.stringify(currentContent.slides?.map((s) => ({ headline: 
         success: true,
         post: { ...updatedPost, ideaTitle: updatedPost.idea?.title || updatedPost.title },
         content: finalContent,
+        fixSummary,
       });
     }
 

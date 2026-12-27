@@ -35,20 +35,74 @@ const CritiqueIssueSchema = z.object({
   suggestion: z.string().default(''),
 });
 
+const DimensionReasonsSchema = z
+  .object({
+    factualAccuracy: z.string().optional(),
+    promptRelevance: z.string().optional(),
+    sourceGrounding: z.string().optional(),
+    platformFit: z.string().optional(),
+  })
+  .optional();
+
 const RawCritiqueResponseSchema = z.object({
   overallScore: z.number().min(0).max(100).optional(),
-  factualAccuracy: z.number().min(0).max(100).default(70),
-  promptRelevance: z.number().min(0).max(100).default(75),
-  sourceGrounding: z.number().min(0).max(100).default(70),
-  platformFit: z.number().min(0).max(100).default(80),
+  factualAccuracy: z.number().min(0).max(100).default(85),
+  promptRelevance: z.number().min(0).max(100).default(85),
+  sourceGrounding: z.number().min(0).max(100).default(80),
+  platformFit: z.number().min(0).max(100).default(85),
   summary: z.string().default('Critique completed.'),
+  dimensionReasons: DimensionReasonsSchema,
   claims: z.array(CritiqueClaimSchema).default([]),
   issues: z.array(CritiqueIssueSchema).default([]),
 });
 
-function clampScore(value: unknown, fallback = 70): number {
+function clampScore(value: unknown, fallback = 85): number {
   const num = typeof value === 'number' && Number.isFinite(value) ? value : fallback;
   return Math.max(0, Math.min(100, Math.round(num)));
+}
+
+function coerceNumber(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string') {
+    const parsed = parseFloat(value.replace(/[^0-9.\-]/g, ''));
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return undefined;
+}
+
+function coerceOptionalString(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function normalizeClaimStatus(value: unknown): ClaimStatus {
+  const upper = String(value || '').trim().toUpperCase();
+  if (upper === 'VERIFIED' || upper === 'SUPPORTED' || upper === 'TRUE') return 'VERIFIED';
+  if (upper === 'CONTRADICTED' || upper === 'FALSE' || upper === 'INCORRECT') return 'CONTRADICTED';
+  return 'UNSUPPORTED';
+}
+
+function normalizeIssueSeverity(value: unknown): 'high' | 'medium' | 'low' {
+  const lower = String(value || '').trim().toLowerCase();
+  if (lower === 'high' || lower === 'critical' || lower === 'error') return 'high';
+  if (lower === 'low' || lower === 'minor' || lower === 'info') return 'low';
+  return 'medium';
+}
+
+function normalizeIssueCategory(
+  value: unknown
+): 'accuracy' | 'relevance' | 'grounding' | 'platform_fit' {
+  const normalized = String(value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_');
+  if (normalized.includes('relev')) return 'relevance';
+  if (normalized.includes('ground') || normalized.includes('source')) return 'grounding';
+  if (normalized.includes('platform') || normalized.includes('format') || normalized.includes('fit')) {
+    return 'platform_fit';
+  }
+  return 'accuracy';
 }
 
 function extractJsonObject(raw: string): string | null {
@@ -57,6 +111,115 @@ function extractJsonObject(raw: string): string | null {
   const candidate = (fenced ? fenced[1] : raw).trim();
   const match = candidate.match(/\{[\s\S]*\}/);
   return match ? match[0] : null;
+}
+
+/**
+ * Extracts and parses a JSON object tolerantly, stripping trailing commas if needed.
+ */
+export function parseJsonLenient(raw: string): Record<string, unknown> | null {
+  const jsonStr = extractJsonObject(raw);
+  if (!jsonStr) return null;
+
+  try {
+    const parsed = JSON.parse(jsonStr);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    // Retry after removing common trailing commas before } or ]
+    const cleaned = jsonStr.replace(/,\s*([}\]])/g, '$1');
+    try {
+      const parsed = JSON.parse(cleaned);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : null;
+    } catch {
+      return null;
+    }
+  }
+}
+
+function normalizeRawCritiquePayload(raw: Record<string, unknown>): Record<string, unknown> {
+  const rawClaims = Array.isArray(raw.claims) ? raw.claims : [];
+  const claims = rawClaims
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .map((c) => ({
+      claim: typeof c.claim === 'string' && c.claim.trim() ? c.claim.trim() : '',
+      location: coerceOptionalString(c.location) || 'post',
+      status: normalizeClaimStatus(c.status),
+      sourceUrl: coerceOptionalString(c.sourceUrl) ?? null,
+      note: coerceOptionalString(c.note) || '',
+    }))
+    .filter((c) => c.claim.length > 0);
+
+  const rawIssues = Array.isArray(raw.issues) ? raw.issues : [];
+  const issues = rawIssues
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .map((issue) => ({
+      severity: normalizeIssueSeverity(issue.severity),
+      category: normalizeIssueCategory(issue.category),
+      location: coerceOptionalString(issue.location) || 'post',
+      message:
+        coerceOptionalString(issue.message) ||
+        coerceOptionalString(issue.issue) ||
+        coerceOptionalString(issue.description) ||
+        '',
+      suggestion: coerceOptionalString(issue.suggestion) || coerceOptionalString(issue.fix) || '',
+    }))
+    .filter((issue) => issue.message.length > 0);
+
+  const rawReasons =
+    raw.dimensionReasons && typeof raw.dimensionReasons === 'object'
+      ? (raw.dimensionReasons as Record<string, unknown>)
+      : undefined;
+
+  const dimensionReasons = rawReasons
+    ? {
+        ...(coerceOptionalString(rawReasons.factualAccuracy)
+          ? { factualAccuracy: coerceOptionalString(rawReasons.factualAccuracy) }
+          : {}),
+        ...(coerceOptionalString(rawReasons.promptRelevance)
+          ? { promptRelevance: coerceOptionalString(rawReasons.promptRelevance) }
+          : {}),
+        ...(coerceOptionalString(rawReasons.sourceGrounding)
+          ? { sourceGrounding: coerceOptionalString(rawReasons.sourceGrounding) }
+          : {}),
+        ...(coerceOptionalString(rawReasons.platformFit)
+          ? { platformFit: coerceOptionalString(rawReasons.platformFit) }
+          : {}),
+      }
+    : undefined;
+
+  return {
+    overallScore: coerceNumber(raw.overallScore),
+    factualAccuracy: coerceNumber(raw.factualAccuracy) ?? 85,
+    promptRelevance: coerceNumber(raw.promptRelevance) ?? 85,
+    sourceGrounding: coerceNumber(raw.sourceGrounding) ?? 80,
+    platformFit: coerceNumber(raw.platformFit) ?? 85,
+    summary: coerceOptionalString(raw.summary) || 'Critique completed.',
+    ...(dimensionReasons && Object.keys(dimensionReasons).length > 0 ? { dimensionReasons } : {}),
+    claims,
+    issues,
+  };
+}
+
+/**
+ * Limits source count and snippet length so critic prompts stay concise and never truncate JSON output.
+ */
+export function condenseSourcesForPrompt(
+  sources: GroundingSource[],
+  maxCount = 8,
+  maxSnippetChars = 360
+): GroundingSource[] {
+  return deduplicateSources(sources)
+    .slice(0, maxCount)
+    .map((src) => ({
+      ...src,
+      content:
+        src.content.length > maxSnippetChars
+          ? `${src.content.slice(0, maxSnippetChars - 1).trimEnd()}…`
+          : src.content,
+    }));
 }
 
 /**
@@ -152,7 +315,6 @@ export function computeCritiqueVerdict(params: {
 function isSafeVerificationQuery(draftText: string, query: string): boolean {
   const clean = query.trim();
   if (clean.length < 3 || clean.length > 100) return false;
-  // Ensure any version/number token in the query actually appears in the draft (no hallucinated downgrades like "1.5")
   const queryNums = (clean.toLowerCase().match(/\b\d+(?:\.\d+)*\b/g) || []).filter(
     (t) => !/^20\d{2}$/.test(t)
   );
@@ -178,9 +340,10 @@ export async function extractVerificationQueries(
 
   let queries: string[] = [];
   try {
+    const condensed = condenseSourcesForPrompt(baseSources, 6, 260);
     const sourceContext =
-      baseSources.length > 0
-        ? formatGroundingSourcesForPrompt(baseSources)
+      condensed.length > 0
+        ? formatGroundingSourcesForPrompt(condensed)
         : 'No existing grounding sources.';
 
     const raw = await generateTextWithRouting(
@@ -204,20 +367,18 @@ Respond ONLY with valid JSON: {"queries": ["query 1", "query 2"]}`,
         userId,
         purpose: 'fast',
         temperature: 0.1,
-        maxOutputTokens: 200,
+        maxOutputTokens: 256,
+        responseMimeType: 'application/json',
       }
     );
 
-    const jsonStr = extractJsonObject(raw);
-    if (jsonStr) {
-      const parsed = JSON.parse(jsonStr);
-      if (Array.isArray(parsed?.queries)) {
-        queries = parsed.queries
-          .filter((q: unknown): q is string => typeof q === 'string' && q.trim().length >= 3)
-          .map((q: string) => q.trim())
-          .filter((q: string) => isSafeVerificationQuery(draftSummary, q))
-          .slice(0, 2);
-      }
+    const parsed = parseJsonLenient(raw);
+    if (parsed && Array.isArray(parsed.queries)) {
+      queries = parsed.queries
+        .filter((q: unknown): q is string => typeof q === 'string' && q.trim().length >= 3)
+        .map((q: string) => q.trim())
+        .filter((q: string) => isSafeVerificationQuery(draftSummary, q))
+        .slice(0, 2);
     }
   } catch (err) {
     console.warn('[Critic] Verification query extraction skipped:', err);
@@ -244,10 +405,7 @@ Respond ONLY with valid JSON: {"queries": ["query 1", "query 2"]}`,
     })
   );
 
-  const mergedSources = deduplicateSources([
-    ...baseSources,
-    ...fetchedResults.flat(),
-  ]);
+  const mergedSources = deduplicateSources([...baseSources, ...fetchedResults.flat()]);
 
   return { mergedSources, executedQueries: queries };
 }
@@ -301,35 +459,50 @@ export async function critiquePostDraft(params: {
     }
   }
 
+  const condensedSources = condenseSourcesForPrompt(verifiedSources, 8, 360);
   const sourcesBlock =
-    verifiedSources.length > 0
-      ? formatGroundingSourcesForPrompt(verifiedSources)
-      : 'No external web sources available. Mark specific unverified stats/dates/benchmarks as UNSUPPORTED rather than guessing.';
+    condensedSources.length > 0
+      ? formatGroundingSourcesForPrompt(condensedSources)
+      : 'No external web sources available. Score general educational/workflow advice fairly if it contains no fabricated numbers, dates, or prices; mark specific unverified stats as UNSUPPORTED.';
 
-  const systemPrompt = `You are a rigorous editorial fact-checker and social media quality critic for Regardless.
-Audit the draft post against:
-1. factualAccuracy (0-100): Are stated facts, version numbers, benchmarks, dates, prices, and technical claims true and free of contradictions against the sources?
-2. promptRelevance (0-100): Does the draft directly address the user's original prompt / title without drifting off-topic?
-3. sourceGrounding (0-100): How well are concrete factual claims backed by the Verified Grounding Sources? (If no sources exist and the post is general advice/opinion without invented numbers, score ~75; if it invents specific stats with no source, score lower.)
+  const systemPrompt = `You are a fair, rigorous editorial fact-checker and social media quality critic for Regardless.
+Audit the draft post across 4 dimensions:
+1. factualAccuracy (0-100): Are stated facts, product names, benchmarks, dates, prices, and technical claims truthful and free of contradictions?
+2. promptRelevance (0-100): Does the draft directly fulfill the user's original prompt / title without drifting off-topic?
+3. sourceGrounding (0-100): How well are concrete factual claims backed by the Verified Grounding Sources?
 4. platformFit (0-100): Does the post follow native ${spec.name} format rules?
    - Allowed formats: ${spec.allowedFormats.join(', ')} (current: ${content.format})
    - Max copy length: ${spec.maxCaptionChars} chars (current: ${(content.caption || '').length})
    - Max hashtags: ${spec.maxHashtags} (current: ${(content.hashtags || []).length})
    - ${spec.promptGuidance}
 
-Extract concrete factual claims (up to 8) and label each:
+CALIBRATED SCORING RUBRIC (IMPORTANT):
+- 90-100 (Target band): Accurate, directly relevant, well-aligned with ${spec.name}, and grounded in sources (OR honest educational/workflow advice with no fabricated stats/dates/prices). Do NOT dock points below 90 merely for natural creative phrasing or editorial framing.
+- 80-89 (Pass): Truthful and relevant with minor polish opportunities.
+- 65-79 (Needs Review): Contains specific unsupported stats/claims, mild topic drift, or minor platform rule issues.
+- Below 65 or any CONTRADICTED claim (High Risk): Contradicts a verified source or fabricates numbers/dates/pricing.
+
+Extract up to 8 concrete factual claims (if any exist) and label each:
 - "VERIFIED": Directly supported by a provided source (include matching sourceUrl).
-- "UNSUPPORTED": Not contradicted, but not explicitly confirmed by the provided sources.
-- "CONTRADICTED": Directly conflicts with a provided source or contains an impossible/hallucinated detail.
+- "UNSUPPORTED": Specific claim not explicitly confirmed by sources, but not contradicted.
+- "CONTRADICTED": Directly conflicts with a provided source or contains an invented/false detail.
+
+Provide a crisp 1-sentence reason for EACH of the 4 dimension scores inside "dimensionReasons".
 
 Respond ONLY with valid JSON:
 {
-  "overallScore": 84,
-  "factualAccuracy": 86,
-  "promptRelevance": 92,
-  "sourceGrounding": 78,
-  "platformFit": 85,
+  "overallScore": 92,
+  "factualAccuracy": 94,
+  "promptRelevance": 95,
+  "sourceGrounding": 88,
+  "platformFit": 92,
   "summary": "1-2 sentence overall assessment.",
+  "dimensionReasons": {
+    "factualAccuracy": "1 concise sentence explaining why this post earned this accuracy score.",
+    "promptRelevance": "1 concise sentence explaining how closely the post matches the prompt.",
+    "sourceGrounding": "1 concise sentence explaining how claims map to attached sources.",
+    "platformFit": "1 concise sentence explaining how well it fits ${spec.name} limits and format."
+  },
   "claims": [
     {
       "claim": "Exact claim from the draft",
@@ -363,25 +536,27 @@ Respond ONLY with valid JSON:
         userId,
         purpose: 'draft',
         temperature: 0.1,
+        maxOutputTokens: 2048,
+        responseMimeType: 'application/json',
       }
     );
 
-    const jsonStr = extractJsonObject(rawResponse);
-    if (!jsonStr) {
-      throw new Error('Critic response did not contain JSON');
+    const rawParsed = parseJsonLenient(rawResponse);
+    if (!rawParsed) {
+      throw new Error('Critic response did not contain valid JSON');
     }
 
-    const parsedRaw = JSON.parse(jsonStr);
-    const validated = RawCritiqueResponseSchema.safeParse(parsedRaw);
+    const normalized = normalizeRawCritiquePayload(rawParsed);
+    const validated = RawCritiqueResponseSchema.safeParse(normalized);
     if (!validated.success) {
       throw new Error('Critic JSON failed schema validation');
     }
 
     const d = validated.data;
-    const factualAccuracy = clampScore(d.factualAccuracy, 75);
-    const promptRelevance = clampScore(d.promptRelevance, 75);
-    const sourceGrounding = clampScore(d.sourceGrounding, verifiedSources.length > 0 ? 70 : 65);
-    const platformFit = clampScore(d.platformFit, 80);
+    const factualAccuracy = clampScore(d.factualAccuracy, 85);
+    const promptRelevance = clampScore(d.promptRelevance, 85);
+    const sourceGrounding = clampScore(d.sourceGrounding, verifiedSources.length > 0 ? 80 : 75);
+    const platformFit = clampScore(d.platformFit, 85);
     const computedOverall = Math.round(
       factualAccuracy * 0.35 +
         promptRelevance * 0.25 +
@@ -389,7 +564,9 @@ Respond ONLY with valid JSON:
         platformFit * 0.15
     );
     const overallScore = clampScore(
-      typeof d.overallScore === 'number' ? Math.round((d.overallScore + computedOverall) / 2) : computedOverall,
+      typeof d.overallScore === 'number'
+        ? Math.round((d.overallScore + computedOverall) / 2)
+        : computedOverall,
       computedOverall
     );
 
@@ -424,14 +601,17 @@ Respond ONLY with valid JSON:
       platformFit,
       verdict,
       summary: d.summary,
+      ...(d.dimensionReasons ? { dimensionReasons: d.dimensionReasons } : {}),
       claims,
       issues,
       verifiedSources,
       ...(extraVerificationQueries.length > 0 ? { extraVerificationQueries } : {}),
+      incomplete: false,
       checkedAt: new Date().toISOString(),
     };
   } catch (err) {
-    console.warn('[Critic] Critique LLM evaluation fell back to heuristic result:', err);
+    const reason = err instanceof Error ? err.message : 'Unable to parse AI critique response';
+    console.warn('[Critic] Critique LLM evaluation fell back to heuristic result:', reason);
     const captionLen = (content.caption || '').length;
     const hashtagCount = (content.hashtags || []).length;
     const platformIssues: CritiqueIssue[] = [];
@@ -455,7 +635,9 @@ Respond ONLY with valid JSON:
     }
     const platformFit = Math.max(40, 90 - platformIssues.length * 15);
     const sourceGrounding = verifiedSources.length > 0 ? 75 : 60;
-    const overallScore = Math.round((75 * 0.35) + (80 * 0.25) + (sourceGrounding * 0.25) + (platformFit * 0.15));
+    const overallScore = Math.round(
+      75 * 0.35 + 80 * 0.25 + sourceGrounding * 0.25 + platformFit * 0.15
+    );
 
     return {
       overallScore,
@@ -464,11 +646,26 @@ Respond ONLY with valid JSON:
       sourceGrounding,
       platformFit,
       verdict: 'NEEDS_REVISION',
-      summary: 'Automated fact-check could not finish full claim analysis; platform checks completed.',
+      summary:
+        'Full AI claim analysis could not finish on this run — only basic platform limit checks ran. Click Re-check Facts to retry.',
+      dimensionReasons: {
+        factualAccuracy: 'Placeholder score because full AI claim analysis did not finish.',
+        promptRelevance: 'Placeholder score because full AI claim analysis did not finish.',
+        sourceGrounding:
+          verifiedSources.length > 0
+            ? `${verifiedSources.length} source(s) attached, awaiting full AI claim matching.`
+            : 'No external sources attached.',
+        platformFit:
+          platformIssues.length === 0
+            ? `Passes ${spec.name} copy length (${captionLen}/${spec.maxCaptionChars}) and hashtag (${hashtagCount}/${spec.maxHashtags}) checks.`
+            : `${platformIssues.length} ${spec.name} limit issue(s) found.`,
+      },
       claims: [],
       issues: platformIssues,
       verifiedSources,
       ...(extraVerificationQueries.length > 0 ? { extraVerificationQueries } : {}),
+      incomplete: true,
+      incompleteReason: reason,
       checkedAt: new Date().toISOString(),
     };
   }
@@ -487,7 +684,7 @@ export async function reviseDraftFromCritique(params: {
   aiCreds: ResolvedAiCredentials;
   userId: string;
 }): Promise<PostContent> {
-  const { title, content, critique, platform, userPrompt, aiCreds, userId } = params;
+  const { content, critique, platform, userPrompt, aiCreds, userId } = params;
   const flaggedClaims = critique.claims.filter(
     (c) => c.status === 'CONTRADICTED' || c.status === 'UNSUPPORTED'
   );
@@ -498,6 +695,7 @@ export async function reviseDraftFromCritique(params: {
   const sources = deduplicateSources(
     critique.verifiedSources.length > 0 ? critique.verifiedSources : content.sources || []
   );
+  const condensedSources = condenseSourcesForPrompt(sources, 8, 360);
 
   const revisionInstructions: string[] = [];
   if (flaggedClaims.length > 0) {
@@ -512,7 +710,10 @@ export async function reviseDraftFromCritique(params: {
     revisionInstructions.push(
       'Critique Issues to Resolve:\n' +
         flaggedIssues
-          .map((i) => `- [${i.severity.toUpperCase()}/${i.category}] (${i.location}) ${i.message} -> Fix: ${i.suggestion}`)
+          .map(
+            (i) =>
+              `- [${i.severity.toUpperCase()}/${i.category}] (${i.location}) ${i.message} -> Fix: ${i.suggestion}`
+          )
           .join('\n')
     );
   }
@@ -520,7 +721,7 @@ export async function reviseDraftFromCritique(params: {
   const systemPrompt = `${DRAFT_GENERATION_SYSTEM_PROMPT(platform, content.format, content.creativeDirection)}
 
 CRITICAL FACT-CHECK REVISION TASK:
-You are correcting an existing draft based on an automated fact-check critique.
+You are polishing and correcting an existing draft based on a fact-check critique.
 - Fix EVERY contradicted or unsupported claim using ONLY verified facts from the provided sources.
 - Remove or clearly soften any statistic, date, benchmark, or pricing figure that is NOT backed by the sources.
 - Keep the exact same post format ("${content.format}"), creativeDirection, and number of slides/beats (where valid).
@@ -531,8 +732,17 @@ ${JSON.stringify(
   {
     format: content.format,
     slides: content.slides.map((s) => ({
-      ...s,
-      // Keep URLs intact only if present; LLM focuses on text accuracy
+      id: s.id,
+      type: s.type,
+      headline: s.headline,
+      body: s.body,
+      text: s.text,
+      order: s.order,
+      ...(s.kicker ? { kicker: s.kicker } : {}),
+      ...(s.layout ? { layout: s.layout } : {}),
+      ...(s.metricValue ? { metricValue: s.metricValue } : {}),
+      ...(s.metricLabel ? { metricLabel: s.metricLabel } : {}),
+      ...(s.bentoItems ? { bentoItems: s.bentoItems } : {}),
     })),
     caption: content.caption,
     hashtags: content.hashtags,
@@ -543,9 +753,13 @@ ${JSON.stringify(
   2
 )}
 
-${revisionInstructions.join('\n\n') || 'Tighten factual accuracy and platform fit.'}
+${revisionInstructions.join('\n\n') || 'Tighten factual accuracy, clarity, and platform fit.'}
 
-${sources.length > 0 ? formatGroundingSourcesForPrompt(sources) : 'No external sources provided — avoid specific unverified numbers.'}`;
+${
+  condensedSources.length > 0
+    ? formatGroundingSourcesForPrompt(condensedSources)
+    : 'No external sources provided — avoid specific unverified numbers.'
+}`;
 
   const rawResponse = await generateTextWithRouting(
     [
@@ -557,15 +771,16 @@ ${sources.length > 0 ? formatGroundingSourcesForPrompt(sources) : 'No external s
       userId,
       purpose: 'draft',
       temperature: 0.3,
+      maxOutputTokens: 4096,
+      responseMimeType: 'application/json',
     }
   );
 
-  const jsonStr = extractJsonObject(rawResponse);
-  if (!jsonStr) {
+  const parsed = parseJsonLenient(rawResponse) as Partial<PostContent> | null;
+  if (!parsed) {
     throw new Error('Revision response did not contain valid JSON');
   }
 
-  const parsed = JSON.parse(jsonStr) as Partial<PostContent>;
   const existingSlides = Array.isArray(content.slides) ? content.slides : [];
   const nextSlides =
     content.format === 'text'
@@ -583,8 +798,14 @@ ${sources.length > 0 ? formatGroundingSourcesForPrompt(sources) : 'No external s
   return {
     ...content,
     slides: nextSlides,
-    caption: typeof parsed.caption === 'string' && parsed.caption.trim() ? parsed.caption : content.caption,
-    hashtags: Array.isArray(parsed.hashtags) && parsed.hashtags.length > 0 ? parsed.hashtags : content.hashtags,
+    caption:
+      typeof parsed.caption === 'string' && parsed.caption.trim()
+        ? parsed.caption
+        : content.caption,
+    hashtags:
+      Array.isArray(parsed.hashtags) && parsed.hashtags.length > 0
+        ? parsed.hashtags
+        : content.hashtags,
     altTexts: Array.isArray(parsed.altTexts) ? parsed.altTexts : content.altTexts,
     format: content.format,
     ...(content.reel && parsed.reel
@@ -599,7 +820,9 @@ ${sources.length > 0 ? formatGroundingSourcesForPrompt(sources) : 'No external s
       : {}),
     creativeDirection: parseCreativeDirection(content.creativeDirection),
     sources,
-    ...(userPrompt || content.sourcePrompt ? { sourcePrompt: userPrompt || content.sourcePrompt } : {}),
+    ...(userPrompt || content.sourcePrompt
+      ? { sourcePrompt: userPrompt || content.sourcePrompt }
+      : {}),
   };
 }
 
@@ -622,9 +845,10 @@ export async function critiqueAndAutoReviseDraft(params: {
   });
 
   const shouldAutoRevise =
-    initialCritique.verdict === 'HIGH_RISK' ||
-    initialCritique.factualAccuracy < 75 ||
-    initialCritique.claims.some((c) => c.status === 'CONTRADICTED');
+    !initialCritique.incomplete &&
+    (initialCritique.verdict === 'HIGH_RISK' ||
+      initialCritique.factualAccuracy < 75 ||
+      initialCritique.claims.some((c) => c.status === 'CONTRADICTED'));
 
   if (!shouldAutoRevise) {
     const contentWithCritique: PostContent = {

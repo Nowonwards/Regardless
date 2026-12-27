@@ -109,11 +109,20 @@ export interface PostCritique {
   platformFit: number;
   verdict: CritiqueVerdict;
   summary: string;
+  dimensionReasons?: {
+    factualAccuracy?: string;
+    promptRelevance?: string;
+    sourceGrounding?: string;
+    platformFit?: string;
+  };
   claims: CritiqueClaim[];
   issues: CritiqueIssue[];
   verifiedSources: GroundingSource[];
   extraVerificationQueries?: string[];
   autoRevised?: boolean;
+  incomplete?: boolean;
+  incompleteReason?: string;
+  lastFixSummary?: string[];
   checkedAt: string;
 }
 

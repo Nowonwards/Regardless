@@ -179,11 +179,11 @@ export function DraftPreview({
   }, [post.content?.caption, post.content?.hashtags]);
 
   useEffect(() => {
-    if (slides[activeSlide]) {
-      setCustomHeadline(slides[activeSlide].headline || (activeSlide === 0 ? post.title : ''));
-      setCustomTake(slides[activeSlide].body || slides[activeSlide].text || '');
+    if (currentSlideObj) {
+      setCustomHeadline(currentSlideObj.headline || (activeSlide === 0 ? post.title : ''));
+      setCustomTake(currentSlideObj.body || currentSlideObj.text || '');
     }
-  }, [activeSlide, post, slides]);
+  }, [activeSlide, post.title, currentSlideObj?.headline, currentSlideObj?.body, currentSlideObj?.text, currentSlideObj]);
 
   const handleImageLoad = (slideId: string) => {
     setImageLoading((prev) => ({ ...prev, [slideId]: false }));
@@ -657,7 +657,7 @@ export function DraftPreview({
     <TooltipProvider>
       <div className="border-2 border-border bg-card shadow-[4px_4px_0_0_var(--border)] overflow-hidden">
         {/* Editorial Studio Header + Top Action Bar */}
-        <div className="p-4 sm:p-5 border-b-2 border-border bg-card space-y-3">
+        <div className="p-4 sm:p-5 border-b border-border bg-card space-y-3">
           <div className="flex flex-wrap items-center gap-2">
             <Badge
               variant="outline"
@@ -843,10 +843,10 @@ export function DraftPreview({
             setActiveSlide(0);
           }}
         >
-          <TabsList className="w-full h-auto p-0 border-b-2 border-border bg-surface/60 grid grid-cols-2 sm:grid-cols-5 rounded-none gap-0">
+          <TabsList className="w-full h-auto p-0 border-0 border-b border-border bg-surface/50 grid grid-cols-2 sm:grid-cols-5 rounded-none gap-0">
             <TabsTrigger
               value="preview"
-              className="rounded-none py-3 px-3 text-xs font-mono font-bold uppercase tracking-wider gap-1.5 border-r border-border/60 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
+              className="rounded-none py-2.5 px-3 text-xs font-mono font-bold uppercase tracking-wider gap-1.5 border-0 border-r border-border/60 data-[state=active]:border-0 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
               data-orientation="horizontal"
             >
               <Eye className="h-3.5 w-3.5" />
@@ -854,7 +854,7 @@ export function DraftPreview({
             </TabsTrigger>
             <TabsTrigger
               value="slides"
-              className="rounded-none py-3 px-3 text-xs font-mono font-bold uppercase tracking-wider gap-1.5 border-r border-border/60 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
+              className="rounded-none py-2.5 px-3 text-xs font-mono font-bold uppercase tracking-wider gap-1.5 border-0 border-r border-border/60 data-[state=active]:border-0 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
               data-orientation="horizontal"
             >
               {isVideo ? (
@@ -886,7 +886,7 @@ export function DraftPreview({
             </TabsTrigger>
             <TabsTrigger
               value="caption"
-              className="rounded-none py-3 px-3 text-xs font-mono font-bold uppercase tracking-wider gap-1.5 border-r border-border/60 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
+              className="rounded-none py-2.5 px-3 text-xs font-mono font-bold uppercase tracking-wider gap-1.5 border-0 border-r border-border/60 data-[state=active]:border-0 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
               data-orientation="horizontal"
             >
               <Hash className="h-3.5 w-3.5" />
@@ -894,7 +894,7 @@ export function DraftPreview({
             </TabsTrigger>
             <TabsTrigger
               value="critique"
-              className="rounded-none py-3 px-3 text-xs font-mono font-bold uppercase tracking-wider gap-1.5 border-r border-border/60 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
+              className="rounded-none py-2.5 px-3 text-xs font-mono font-bold uppercase tracking-wider gap-1.5 border-0 border-r border-border/60 data-[state=active]:border-0 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
               data-orientation="horizontal"
             >
               <ShieldCheck className="h-3.5 w-3.5" />
@@ -907,7 +907,7 @@ export function DraftPreview({
             </TabsTrigger>
             <TabsTrigger
               value="versions"
-              className="rounded-none py-3 px-3 text-xs font-mono font-bold uppercase tracking-wider gap-1.5 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
+              className="rounded-none py-2.5 px-3 text-xs font-mono font-bold uppercase tracking-wider gap-1.5 border-0 data-[state=active]:border-0 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground"
               data-orientation="horizontal"
             >
               <Clock className="h-3.5 w-3.5" />
