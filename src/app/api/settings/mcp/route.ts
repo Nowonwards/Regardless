@@ -44,8 +44,8 @@ export async function POST(request: NextRequest) {
         {
           mcpServers: {
             regardless: {
-              command: 'npx',
-              args: ['tsx', 'scripts/mcp-server.ts'],
+              command: 'node',
+              args: ['scripts/mcp-server.mjs'],
               env: {
                 REGARDLESS_MCP_URL: endpointUrl,
                 REGARDLESS_MCP_TOKEN: token,
