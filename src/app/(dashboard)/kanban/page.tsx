@@ -50,7 +50,7 @@ export default function KanbanPage() {
 
     // Optimistic update so dragged cards stay in their target column immediately
     setPosts((prev) =>
-      prev.map((p) => (p.id === postId ? { ...p, status: newStatus } : p))
+      prev.map((p) => (p.id === postId ? { ...p, status: newStatus, updatedAt: new Date() } : p))
     );
 
     try {

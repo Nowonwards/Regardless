@@ -13,7 +13,17 @@ import {
   ExternalLink,
   Send,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Calendar,
 } from 'lucide-react';
+import {
+  getKanbanTimelineBounds,
+  isCurrentKanbanPeriod,
+  KanbanTimelineRange,
+  matchesKanbanTimeline,
+  shiftKanbanAnchorDate,
+} from '@/lib/kanban-timeline';
 import {
   DragEndEvent,
   DragStartEvent,
@@ -182,7 +192,7 @@ function KanbanColumnComponent({ column, onPostClick, onCreatePost }: KanbanColu
   const { setNodeRef, isOver } = useDroppable({ id: column.id });
 
   return (
-    <div className="flex flex-col min-w-[280px] max-w-[280px] rounded-none border border-border bg-card overflow-hidden">
+    <div className="flex flex-col h-full min-h-0 min-w-[280px] max-w-[280px] rounded-none border border-border bg-card overflow-hidden">
       {/* Column Header */}
       <div className="sticky top-0 z-10 flex items-center justify-between border-b border-border px-3.5 py-2.5 bg-card">
         <div className="flex items-center gap-2">
@@ -249,6 +259,8 @@ export function KanbanBoard({
 }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [platformFilter, setPlatformFilter] = useState<Platform | 'all'>('all');
+  const [timelineRange, setTimelineRange] = useState<KanbanTimelineRange>('week');
+  const [anchorDate, setAnchorDate] = useState<Date>(() => new Date());
   const [inspectingPost, setInspectingPost] = useState<PostWithRelations | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
 
@@ -263,12 +275,16 @@ export function KanbanBoard({
     })
   );
 
+  const timelineBounds = getKanbanTimelineBounds(timelineRange, anchorDate);
+  const isCurrentPeriod = isCurrentKanbanPeriod(timelineRange, anchorDate);
+
   const filteredPosts = posts.filter((post) => {
+    const matchesTimeline = matchesKanbanTimeline(post, timelineRange, anchorDate);
     const matchesSearch =
       post.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
       post.content?.caption?.toLowerCase().includes(searchQuery.toLowerCase());
     const matchesPlatform = platformFilter === 'all' || post.platform === platformFilter;
-    return matchesSearch && matchesPlatform;
+    return matchesTimeline && matchesSearch && matchesPlatform;
   });
 
   const columns: KanbanColumn[] = KANBAN_STATUSES.map((status) => ({
@@ -298,43 +314,134 @@ export function KanbanBoard({
   return (
     <TooltipProvider>
       <div className="h-full flex flex-col space-y-3">
-        {/* Top Filter & Action Bar */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-2 border-border bg-card p-3 rounded-none shrink-0">
-          <div className="flex items-center gap-2">
-            <Badge variant="outline" className="text-xs font-mono font-bold tabular-nums">
-              {filteredPosts.length} post{filteredPosts.length !== 1 ? 's' : ''}
-            </Badge>
-          </div>
+        {/* Top Timeline, Filter & Action Bar */}
+        <div className="border-2 border-border bg-card rounded-none shrink-0 divide-y divide-border/20">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                role="group"
+                aria-label="Kanban timeline range"
+                className="inline-flex border border-border bg-card"
+              >
+                {(
+                  [
+                    { id: 'day', label: 'Day' },
+                    { id: 'week', label: 'Week' },
+                    { id: 'month', label: 'Month' },
+                    { id: 'all', label: 'All' },
+                  ] as Array<{ id: KanbanTimelineRange; label: string }>
+                ).map((item, idx) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-pressed={timelineRange === item.id}
+                    onClick={() => {
+                      setTimelineRange(item.id);
+                      if (item.id !== 'all') {
+                        setAnchorDate(new Date());
+                      }
+                    }}
+                    className={cn(
+                      'h-8 px-2.5 font-mono text-[11px] font-bold uppercase tracking-wider transition-colors',
+                      idx < 3 && 'border-r border-border',
+                      timelineRange === item.id
+                        ? 'bg-foreground text-background'
+                        : 'bg-card text-muted-foreground hover:text-foreground hover:bg-muted'
+                    )}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative w-full sm:w-auto">
-              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
-              <Input
-                placeholder="Filter posts..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="h-8 w-full pl-8 sm:w-56 text-xs rounded-none font-mono border border-border"
-              />
+              {timelineRange !== 'all' && timelineBounds && (
+                <div className="inline-flex items-center border border-border bg-background">
+                  <button
+                    type="button"
+                    aria-label="Previous period"
+                    onClick={() =>
+                      setAnchorDate((prev) => shiftKanbanAnchorDate(timelineRange, prev, -1))
+                    }
+                    className="h-8 w-8 inline-flex items-center justify-center border-r border-border hover:bg-muted text-foreground"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                  <span className="px-2.5 font-mono text-[11px] font-bold text-foreground inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <Calendar className="h-3 w-3 text-muted-foreground" aria-hidden="true" />
+                    {timelineBounds.label}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Next period"
+                    onClick={() =>
+                      setAnchorDate((prev) => shiftKanbanAnchorDate(timelineRange, prev, 1))
+                    }
+                    className="h-8 w-8 inline-flex items-center justify-center border-l border-border hover:bg-muted text-foreground"
+                  >
+                    <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              )}
+
+              {timelineRange !== 'all' && !isCurrentPeriod && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setAnchorDate(new Date())}
+                  className="h-8 px-2.5 rounded-none border border-border font-mono text-[10px] font-bold uppercase"
+                >
+                  Today
+                </Button>
+              )}
+
+              <Badge variant="outline" className="text-[11px] font-mono font-bold tabular-nums rounded-none">
+                {timelineRange === 'all'
+                  ? `${filteredPosts.length} post${filteredPosts.length !== 1 ? 's' : ''}`
+                  : `${filteredPosts.length} of ${posts.length} posts`}
+              </Badge>
+
+              {timelineRange !== 'all' && filteredPosts.length === 0 && posts.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setTimelineRange('all')}
+                  className="font-mono text-[11px] font-bold text-primary hover:underline"
+                >
+                  Show all ({posts.length})
+                </button>
+              )}
             </div>
 
-            <Select value={platformFilter} onValueChange={(val) => setPlatformFilter(val as Platform | 'all')}>
-              <SelectTrigger className="w-[130px] h-8 text-xs font-mono rounded-none border border-border">
-                <SelectValue placeholder="All Platforms" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all" className="text-xs font-mono">All Platforms</SelectItem>
-                <SelectItem value="INSTAGRAM" className="text-xs font-mono">Instagram</SelectItem>
-                <SelectItem value="PINTEREST" className="text-xs font-mono">Pinterest</SelectItem>
-                <SelectItem value="LINKEDIN" className="text-xs font-mono">LinkedIn</SelectItem>
-              </SelectContent>
-            </Select>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative w-full sm:w-auto">
+                <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+                <Input
+                  placeholder="Filter posts..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="h-8 w-full pl-8 sm:w-48 text-xs rounded-none font-mono border border-border"
+                />
+              </div>
 
-            {onCreatePost && (
-              <Button onClick={() => onCreatePost('DRAFTED')} size="sm" className="h-8 text-xs font-mono font-bold gap-1 rounded-none uppercase">
-                <Plus className="h-3.5 w-3.5" />
-                Add Post
-              </Button>
-            )}
+              <Select value={platformFilter} onValueChange={(val) => setPlatformFilter(val as Platform | 'all')}>
+                <SelectTrigger className="w-[130px] h-8 text-xs font-mono rounded-none border border-border">
+                  <SelectValue placeholder="All Platforms" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all" className="text-xs font-mono">All Platforms</SelectItem>
+                  <SelectItem value="INSTAGRAM" className="text-xs font-mono">Instagram</SelectItem>
+                  <SelectItem value="PINTEREST" className="text-xs font-mono">Pinterest</SelectItem>
+                  <SelectItem value="LINKEDIN" className="text-xs font-mono">LinkedIn</SelectItem>
+                </SelectContent>
+              </Select>
+
+              {onCreatePost && (
+                <Button onClick={() => onCreatePost('DRAFTED')} size="sm" className="h-8 text-xs font-mono font-bold gap-1 rounded-none uppercase">
+                  <Plus className="h-3.5 w-3.5" />
+                  Add Post
+                </Button>
+              )}
+            </div>
           </div>
         </div>
 
@@ -364,7 +471,7 @@ export function KanbanBoard({
               })() : null}
             </DragOverlay>
 
-            <div className="flex gap-3 min-w-max h-full items-start">
+            <div className="flex gap-3 min-w-max h-full items-stretch">
               {columns.map((column) => (
                 <KanbanColumnComponent
                   key={column.id}
