@@ -325,7 +325,7 @@ export function CaptionEditorCard({
                 >
                   {tag}
                   {copiedField === `tag-${idx}` && (
-                    <Check className="h-3 w-3 ml-1 text-green-600" />
+                    <Check className="h-3 w-3 ml-1 text-[var(--ok)]" />
                   )}
                 </Badge>
               ))}

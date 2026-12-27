@@ -11,19 +11,19 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default:
-          'bg-primary text-primary-foreground border-foreground shadow-[4px_4px_0_0_var(--border)] hover:bg-primary active:translate-x-[2px] active:translate-y-[2px] active:shadow-[2px_2px_0_0_var(--border)]',
+          'bg-primary text-primary-foreground border-border shadow-[4px_4px_0_0_var(--border)] hover:-translate-x-[1px] hover:-translate-y-[1px] hover:shadow-[5px_5px_0_0_var(--border)] hover:brightness-105 active:translate-x-[2px] active:translate-y-[2px] active:shadow-[2px_2px_0_0_var(--border)] motion-reduce:transform-none',
         destructive:
-          'bg-destructive text-destructive-foreground border-foreground shadow-[4px_4px_0_0_var(--border)] hover:opacity-90 active:translate-x-[2px] active:translate-y-[2px] active:shadow-[2px_2px_0_0_var(--border)]',
+          'bg-destructive text-destructive-foreground border-border shadow-[4px_4px_0_0_var(--border)] hover:-translate-x-[1px] hover:-translate-y-[1px] hover:shadow-[5px_5px_0_0_var(--border)] hover:brightness-105 active:translate-x-[2px] active:translate-y-[2px] active:shadow-[2px_2px_0_0_var(--border)] motion-reduce:transform-none',
         outline:
-          'border-border bg-card text-foreground shadow-[4px_4px_0_0_var(--border)] hover:bg-muted active:translate-x-[2px] active:translate-y-[2px] active:shadow-[2px_2px_0_0_var(--border)]',
+          'border-border bg-card text-foreground shadow-[4px_4px_0_0_var(--border)] hover:bg-muted active:translate-x-[2px] active:translate-y-[2px] active:shadow-[2px_2px_0_0_var(--border)] motion-reduce:transform-none',
         secondary:
-          'bg-secondary text-secondary-foreground border-border shadow-[4px_4px_0_0_var(--border)] hover:bg-muted active:translate-x-[2px] active:translate-y-[2px] active:shadow-[2px_2px_0_0_var(--border)]',
+          'bg-secondary text-secondary-foreground border-border shadow-[4px_4px_0_0_var(--border)] hover:bg-muted active:translate-x-[2px] active:translate-y-[2px] active:shadow-[2px_2px_0_0_var(--border)] motion-reduce:transform-none',
         ghost:
           'border-transparent bg-transparent hover:border-border hover:bg-card text-foreground shadow-none',
         link:
           'text-accent underline-offset-4 hover:underline border-transparent bg-transparent shadow-none',
         platform:
-          'bg-card text-foreground border-border shadow-[4px_4px_0_0_var(--border)] hover:bg-muted active:translate-x-[2px] active:translate-y-[2px] active:shadow-[2px_2px_0_0_var(--border)]',
+          'bg-card text-foreground border-border shadow-[4px_4px_0_0_var(--border)] hover:bg-muted active:translate-x-[2px] active:translate-y-[2px] active:shadow-[2px_2px_0_0_var(--border)] motion-reduce:transform-none',
       },
       size: {
         default: 'h-10 px-4 py-2 gap-2',

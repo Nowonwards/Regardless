@@ -31,6 +31,14 @@
     --ring: #1F3DFF;
     --radius: 0px;
 
+    /* Sidebar Semantic Tokens */
+    --sidebar: #0B0B0C;
+    --sidebar-surface: #151517;
+    --sidebar-foreground: #F4F1EA;
+    --sidebar-muted: #A9A9AE;
+    --sidebar-border: #333338;
+    --sidebar-active-shadow: #F4F1EA;
+
     /* Prototype Reference Tokens */
     --bg: #F4F1EA;
     --fg: #0B0B0C;
@@ -85,6 +93,14 @@
     --input: #F4F1EA;
     --ring: #1F3DFF;
     --radius: 0px;
+
+    /* Sidebar Semantic Tokens */
+    --sidebar: #0B0B0C;
+    --sidebar-surface: #151517;
+    --sidebar-foreground: #F4F1EA;
+    --sidebar-muted: #9B9BA3;
+    --sidebar-border: #333338;
+    --sidebar-active-shadow: #F4F1EA;
 
     /* Prototype Reference Tokens */
     --bg: #0B0B0C;
@@ -184,9 +200,15 @@
 }
 
 /* Status Badges */
-.badge-drafted {
-  background-color: var(--status-drafted);
-  color: var(--status-drafted-fg);
+.badge-idea,
+.badge-selected,
+.badge-drafted,
+.badge-in_revision,
+.badge-revision,
+.badge-approved,
+.badge-scheduled,
+.badge-posted,
+.badge-failed {
   border: 1px solid var(--border);
   font-family: var(--font-mono), monospace;
   text-transform: uppercase;
@@ -194,67 +216,50 @@
   font-weight: 700;
   letter-spacing: 0.05em;
   border-radius: 0px !important;
+}
+
+.badge-idea,
+.badge-selected,
+.badge-drafted {
+  background-color: var(--status-drafted);
+  color: var(--status-drafted-fg);
 }
 
 .badge-in_revision,
 .badge-revision {
   background-color: var(--status-revision);
   color: var(--status-revision-fg);
-  border: 1px solid var(--border);
-  font-family: var(--font-mono), monospace;
-  text-transform: uppercase;
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  border-radius: 0px !important;
 }
 
 .badge-approved {
   background-color: var(--status-approved);
   color: var(--status-approved-fg);
-  border: 1px solid var(--border);
-  font-family: var(--font-mono), monospace;
-  text-transform: uppercase;
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  border-radius: 0px !important;
 }
 
 .badge-scheduled {
   background-color: var(--status-scheduled);
   color: var(--status-scheduled-fg);
-  border: 1px solid var(--border);
-  font-family: var(--font-mono), monospace;
-  text-transform: uppercase;
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  border-radius: 0px !important;
 }
 
 .badge-posted {
   background-color: var(--status-posted);
   color: var(--status-posted-fg);
-  border: 1px solid var(--border);
-  font-family: var(--font-mono), monospace;
-  text-transform: uppercase;
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  border-radius: 0px !important;
 }
 
 .badge-failed {
   background-color: var(--status-failed);
   color: var(--status-failed-fg);
-  border: 1px solid var(--border);
-  font-family: var(--font-mono), monospace;
-  text-transform: uppercase;
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  border-radius: 0px !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* Platform Badges */

@@ -123,7 +123,7 @@ export function ScheduleModal({
       <div className="fixed inset-0 bg-black/70 transition-opacity" onClick={onClose} />
 
       {/* Modal Container */}
-      <div className="relative z-10 w-full max-w-2xl rounded-none border border-border bg-card p-6 space-y-6 shadow-[4px_4px_0_0_#0B0B0C] animate-in fade-in duration-100">
+      <div className="relative z-10 w-full max-w-2xl rounded-none border border-border bg-card p-6 space-y-6 shadow-[4px_4px_0_0_var(--border)] animate-in fade-in duration-100">
         {/* Header */}
         <div className="flex items-start justify-between gap-4 border-b border-border pb-4">
           <div className="space-y-1">

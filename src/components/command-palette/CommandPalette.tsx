@@ -13,6 +13,7 @@ import {
   CalendarDays,
   Kanban,
   History,
+  HardDrive,
   Settings,
   Sparkles,
   Sun,
@@ -46,6 +47,9 @@ interface RecentItem {
 }
 
 const RECENT_STORAGE_KEY = 'regardless_recent_searches';
+
+const COMMAND_ITEM_CLASS =
+  'group flex h-10 min-h-[40px] items-center gap-3 px-3 py-1.5 cursor-pointer text-xs font-sans text-foreground data-[selected=true]:bg-primary data-[selected=true]:text-primary-foreground data-[selected=true]:border-l-4 data-[selected=true]:border-border border-l-4 border-transparent select-none transition-colors';
 
 function getStoredRecents(): RecentItem[] {
   if (typeof window === 'undefined') return [];
@@ -238,7 +242,7 @@ export function CommandPalette() {
     <Dialog.Root open={isOpen} onOpenChange={(openVal) => !openVal && close()}>
       <Dialog.Portal>
         {/* 60% ink overlay, no blur */}
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-[#0B0B0C]/60" />
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/65" />
 
         <Dialog.Content
           className="fixed left-1/2 top-[12vh] -translate-x-1/2 z-50 w-[calc(100%-32px)] max-w-[640px] bg-card border-2 border-border shadow-[8px_8px_0_0_var(--border)] rounded-none p-0 focus:outline-none"
@@ -320,9 +324,9 @@ export function CommandPalette() {
                     <Command.Item
                       key={`recent-${item.id}-${item.href}`}
                       onSelect={() => handleSelectRecent(item)}
-                      className="group flex h-10 min-h-[40px] items-center gap-3 px-3 py-1.5 cursor-pointer text-xs font-sans text-foreground data-[selected=true]:bg-[#FF4B1F] data-[selected=true]:text-[#0B0B0C] data-[selected=true]:border-l-4 data-[selected=true]:border-[#0B0B0C] border-l-4 border-transparent select-none"
+                      className={COMMAND_ITEM_CLASS}
                     >
-                      <Clock className="h-4 w-4 shrink-0 text-muted-foreground group-data-[selected=true]:text-[#0B0B0C]" />
+                      <Clock className="h-4 w-4 shrink-0 text-muted-foreground group-data-[selected=true]:text-primary-foreground" />
                       <span className="truncate flex-1 font-medium">{item.title}</span>
                       {item.platform && (
                         <span className="shrink-0 text-[10px] font-mono uppercase px-1.5 py-0.5 border border-current">
@@ -347,9 +351,9 @@ export function CommandPalette() {
                     <Command.Item
                       key={`draft-${item.id}`}
                       onSelect={() => handleSelectDraft(item)}
-                      className="group flex h-10 min-h-[40px] items-center gap-3 px-3 py-1.5 cursor-pointer text-xs font-sans text-foreground data-[selected=true]:bg-[#FF4B1F] data-[selected=true]:text-[#0B0B0C] data-[selected=true]:border-l-4 data-[selected=true]:border-[#0B0B0C] border-l-4 border-transparent select-none"
+                      className={COMMAND_ITEM_CLASS}
                     >
-                      <FileText className="h-4 w-4 shrink-0 text-muted-foreground group-data-[selected=true]:text-[#0B0B0C]" />
+                      <FileText className="h-4 w-4 shrink-0 text-muted-foreground group-data-[selected=true]:text-primary-foreground" />
                       <span className="truncate flex-1 font-medium">{item.title}</span>
                       {item.platform && (
                         <span className="shrink-0 text-[10px] font-mono uppercase px-1.5 py-0.5 border border-current">
@@ -379,12 +383,12 @@ export function CommandPalette() {
                     <Command.Item
                       key={`idea-${item.id}`}
                       onSelect={() => handleSelectIdea(item)}
-                      className="group flex h-10 min-h-[40px] items-center gap-3 px-3 py-1.5 cursor-pointer text-xs font-sans text-foreground data-[selected=true]:bg-[#FF4B1F] data-[selected=true]:text-[#0B0B0C] data-[selected=true]:border-l-4 data-[selected=true]:border-[#0B0B0C] border-l-4 border-transparent select-none"
+                      className={COMMAND_ITEM_CLASS}
                     >
-                      <Lightbulb className="h-4 w-4 shrink-0 text-muted-foreground group-data-[selected=true]:text-[#0B0B0C]" />
+                      <Lightbulb className="h-4 w-4 shrink-0 text-muted-foreground group-data-[selected=true]:text-primary-foreground" />
                       <span className="truncate flex-1 font-medium">{item.title}</span>
                       {item.topic && (
-                        <span className="shrink-0 text-[10px] font-mono px-1.5 py-0.5 text-muted-foreground group-data-[selected=true]:text-[#0B0B0C]">
+                        <span className="shrink-0 text-[10px] font-mono px-1.5 py-0.5 text-muted-foreground group-data-[selected=true]:text-primary-foreground">
                           {item.topic}
                         </span>
                       )}
@@ -406,9 +410,9 @@ export function CommandPalette() {
                     <Command.Item
                       key={`pub-${item.id}`}
                       onSelect={() => handleSelectPublished(item)}
-                      className="group flex h-10 min-h-[40px] items-center gap-3 px-3 py-1.5 cursor-pointer text-xs font-sans text-foreground data-[selected=true]:bg-[#FF4B1F] data-[selected=true]:text-[#0B0B0C] data-[selected=true]:border-l-4 data-[selected=true]:border-[#0B0B0C] border-l-4 border-transparent select-none"
+                      className={COMMAND_ITEM_CLASS}
                     >
-                      <History className="h-4 w-4 shrink-0 text-muted-foreground group-data-[selected=true]:text-[#0B0B0C]" />
+                      <History className="h-4 w-4 shrink-0 text-muted-foreground group-data-[selected=true]:text-primary-foreground" />
                       <span className="truncate flex-1 font-medium">{item.title}</span>
                       {item.platform && (
                         <span className="shrink-0 text-[10px] font-mono uppercase px-1.5 py-0.5 border border-current">
@@ -436,6 +440,7 @@ export function CommandPalette() {
                   { title: 'Calendar', href: '/calendar', icon: CalendarDays },
                   { title: 'Kanban', href: '/kanban', icon: Kanban },
                   { title: 'History', href: '/history', icon: History },
+                  { title: 'Storage', href: '/storage', icon: HardDrive },
                   { title: 'Settings', href: '/settings', icon: Settings },
                 ]
                   .filter((p) =>
@@ -447,9 +452,9 @@ export function CommandPalette() {
                       <Command.Item
                         key={page.href}
                         onSelect={() => handleSelectPage(page.title, page.href)}
-                        className="group flex h-10 min-h-[40px] items-center gap-3 px-3 py-1.5 cursor-pointer text-xs font-sans text-foreground data-[selected=true]:bg-[#FF4B1F] data-[selected=true]:text-[#0B0B0C] data-[selected=true]:border-l-4 data-[selected=true]:border-[#0B0B0C] border-l-4 border-transparent select-none"
+                        className={COMMAND_ITEM_CLASS}
                       >
-                        <PageIcon className="h-4 w-4 shrink-0 text-muted-foreground group-data-[selected=true]:text-[#0B0B0C]" />
+                        <PageIcon className="h-4 w-4 shrink-0 text-muted-foreground group-data-[selected=true]:text-primary-foreground" />
                         <span className="truncate flex-1 font-medium">{page.title}</span>
                         <ArrowRight className="h-3.5 w-3.5 opacity-0 group-data-[selected=true]:opacity-100 transition-opacity" />
                       </Command.Item>
@@ -508,9 +513,9 @@ export function CommandPalette() {
                       <Command.Item
                         key={act.title}
                         onSelect={act.action}
-                        className="group flex h-10 min-h-[40px] items-center gap-3 px-3 py-1.5 cursor-pointer text-xs font-sans text-foreground data-[selected=true]:bg-[#FF4B1F] data-[selected=true]:text-[#0B0B0C] data-[selected=true]:border-l-4 data-[selected=true]:border-[#0B0B0C] border-l-4 border-transparent select-none"
+                        className={COMMAND_ITEM_CLASS}
                       >
-                        <ActionIcon className="h-4 w-4 shrink-0 text-muted-foreground group-data-[selected=true]:text-[#0B0B0C]" />
+                        <ActionIcon className="h-4 w-4 shrink-0 text-muted-foreground group-data-[selected=true]:text-primary-foreground" />
                         <span className="truncate flex-1 font-medium">{act.title}</span>
                         <ArrowRight className="h-3.5 w-3.5 opacity-0 group-data-[selected=true]:opacity-100 transition-opacity" />
                       </Command.Item>
@@ -518,6 +523,11 @@ export function CommandPalette() {
                   })}
               </Command.Group>
             </Command.List>
+
+            <div className="border-t-2 border-border bg-surface px-3.5 py-2 flex items-center justify-between text-[11px] font-mono text-muted-foreground">
+              <span>↑↓ Navigate · ↵ Select · Esc Close</span>
+              <span className="hidden sm:inline">Press / anywhere to open</span>
+            </div>
           </Command>
         </Dialog.Content>
       </Dialog.Portal>

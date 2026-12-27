@@ -110,7 +110,7 @@ function KanbanCard({ post, onClick }: KanbanCardProps) {
       style={style}
       className={cn(
         'group relative bg-card border border-border rounded-none p-3 hover:shadow-[4px_4px_0_0_var(--border)] transition-all duration-100 cursor-grab active:cursor-grabbing text-left space-y-2',
-        isDragging && 'scale-102 ring-2 ring-primary z-50 shadow-[4px_4px_0_0_var(--border)]'
+        isDragging && 'scale-[1.02] ring-2 ring-primary z-50 shadow-[4px_4px_0_0_var(--border)]'
       )}
       {...attributes}
       {...listeners}
@@ -126,7 +126,7 @@ function KanbanCard({ post, onClick }: KanbanCardProps) {
             e.stopPropagation();
             onClick(post);
           }}
-          className="opacity-0 group-hover:opacity-100 p-1 rounded-none text-muted-foreground hover:text-foreground hover:bg-muted transition-none shrink-0"
+          className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1 rounded-none text-muted-foreground hover:text-foreground hover:bg-muted transition-none shrink-0"
           aria-label="Inspect card"
         >
           <MoreHorizontal className="h-3.5 w-3.5" />
@@ -187,7 +187,7 @@ function KanbanColumnComponent({ column, onPostClick, onCreatePost }: KanbanColu
           <span className={cn('px-1.5 py-0.5 text-[10px] font-mono font-bold border border-border', statusConfig.dot)}>
             {statusConfig.title}
           </span>
-          <span className="text-[11px] font-mono font-bold text-muted-foreground bg-muted px-1.5 py-0.5 rounded-none border border-border">
+          <span className="text-[11px] font-mono font-bold tabular-nums text-muted-foreground bg-muted px-1.5 py-0.5 rounded-none border border-border">
             {column.posts.length}
           </span>
         </div>
@@ -291,11 +291,10 @@ export function KanbanBoard({
     <TooltipProvider>
       <div className="h-full flex flex-col space-y-3">
         {/* Top Filter & Action Bar */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border border-border pb-3 bg-card p-3 rounded-none shadow-[4px_4px_0_0_var(--border)]">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-2 border-border bg-card p-3 rounded-none shrink-0">
           <div className="flex items-center gap-2">
-            <h2 className="font-sans text-base font-extrabold tracking-tight uppercase">Kanban Board</h2>
-            <Badge variant="outline" className="text-xs font-mono font-bold">
-              {filteredPosts.length} posts
+            <Badge variant="outline" className="text-xs font-mono font-bold tabular-nums">
+              {filteredPosts.length} post{filteredPosts.length !== 1 ? 's' : ''}
             </Badge>
           </div>
 

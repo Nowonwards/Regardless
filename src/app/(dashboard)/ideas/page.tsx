@@ -1,12 +1,11 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { Plus, Sparkles, ChevronRight } from 'lucide-react';
+import { PageHeader } from '@/components/layout/PageHeader';
+import { Plus } from 'lucide-react';
 import { IdeasSelector } from '@/components/chat/IdeasSelector';
-import { Platform, IdeaContent } from '@/types';
+import { IdeaContent } from '@/types';
 import { useRouter } from 'next/navigation';
 
 export default function IdeasPage() {
@@ -14,12 +13,14 @@ export default function IdeasPage() {
   const [ideas, setIdeas] = useState<IdeaContent[]>([]);
   const [selectedIdeas, setSelectedIdeas] = useState<string[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
     fetchIdeas();
   }, []);
 
   const fetchIdeas = async () => {
+    setIsLoading(true);
     try {
       const res = await fetch('/api/ideas');
       const data = await res.json();
@@ -50,6 +51,8 @@ export default function IdeasPage() {
       }
     } catch (error) {
       console.error('Failed to fetch ideas:', error);
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -102,39 +105,36 @@ export default function IdeasPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-extrabold tracking-tight">Post ideas</h1>
-          <p className="text-sm text-muted-foreground">Review and select ideas to generate drafts</p>
-        </div>
-        <Button onClick={() => router.push('/chat')} className="rounded-none border border-border bg-primary text-primary-foreground font-mono font-bold uppercase tracking-wider hover:opacity-90 shadow-[2px_2px_0_0_#0B0B0C] dark:shadow-[2px_2px_0_0_#F4F1EA] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none">
-          <Plus className="h-4 w-4 mr-2" />
-          New Ideation Session
-        </Button>
-      </div>
-
-      <IdeasSelector
-        ideas={ideas}
-        selectedIds={selectedIdeas}
-        onSelectionChange={handleSelectionChange}
-        onGenerate={handleGenerateDrafts}
-        isGenerating={isGenerating}
+      <PageHeader
+        title="Post ideas"
+        description="Review and select ideas to generate drafts"
+        actions={
+          <Button onClick={() => router.push('/chat')}>
+            <Plus className="h-4 w-4 mr-2" />
+            New Ideation Session
+          </Button>
+        }
       />
 
-      {ideas.length === 0 && (
-        <Card className="text-center py-12">
-          <CardContent>
-            <Sparkles className="h-12 w-12 text-muted-foreground/50 mx-auto mb-4" />
-            <h3 className="text-lg font-medium mb-2">No ideas selected yet</h3>
-            <p className="text-muted-foreground mb-6">
-              Start a chat session to brainstorm ideas, then select them here to generate drafts.
-            </p>
-            <Button onClick={() => router.push('/chat')}>
-              <Sparkles className="h-4 w-4 mr-2" />
-              Start Ideation
-            </Button>
-          </CardContent>
-        </Card>
+      {isLoading ? (
+        <div
+          className="space-y-3 border-2 border-border bg-card p-4 animate-pulse"
+          aria-busy="true"
+          aria-label="Loading ideas"
+        >
+          <div className="h-8 w-56 border border-border bg-muted" />
+          {[1, 2, 3].map((idx) => (
+            <div key={idx} className="h-24 border border-border bg-muted" />
+          ))}
+        </div>
+      ) : (
+        <IdeasSelector
+          ideas={ideas}
+          selectedIds={selectedIdeas}
+          onSelectionChange={handleSelectionChange}
+          onGenerate={handleGenerateDrafts}
+          isGenerating={isGenerating}
+        />
       )}
     </div>
   );

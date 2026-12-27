@@ -11,6 +11,7 @@ import { Separator } from '@/components/ui/separator';
 import { PlatformConnections } from '@/components/platform/PlatformConnections';
 import { AiProvidersTab } from '@/components/settings/AiProvidersTab';
 import { CloudinarySetupCard } from '@/components/storage/CloudinarySetupCard';
+import { PageHeader } from '@/components/layout/PageHeader';
 import { Bell, Shield, Key, Palette, Database, Loader2 } from 'lucide-react';
 import { useTheme } from '@/components/theme-provider';
 import { useToast } from '@/hooks/use-toast';
@@ -140,17 +141,15 @@ function SettingsPageInner() {
   ];
 
   return (
-    <div className="max-w-[1160px] w-full mx-auto px-4 sm:px-7 py-6 sm:py-7">
-      <h1 className="font-sans font-black text-[clamp(32px,4.4vw,48px)] tracking-[-0.035em] leading-none mb-1.5 text-foreground">
-        Settings
-      </h1>
-      <p className="text-[var(--dim)] mb-5.5 text-sm font-sans">
-        Manage your account and preferences.
-      </p>
+    <div className="max-w-[1160px] w-full mx-auto space-y-6 pb-8">
+      <PageHeader
+        title="Settings"
+        description="Manage your account, platforms, AI providers, storage, and appearance."
+      />
 
       {/* Segmented tab control matching reference */}
       <div
-        className="flex border-2 border-border bg-card overflow-x-auto mb-7 w-max max-w-full no-scrollbar select-none"
+        className="flex border-2 border-border bg-card overflow-x-auto w-max max-w-full no-scrollbar select-none"
         role="tablist"
         aria-label="Settings navigation"
       >
@@ -238,11 +237,19 @@ function SettingsPageInner() {
       {activeTab === 'platforms' && (
         <div className="space-y-6">
           {loading ? (
-            <Card>
-              <CardContent className="flex items-center justify-center h-64">
-                <Loader2 className="h-8 w-8 animate-spin" />
-              </CardContent>
-            </Card>
+            <div
+              className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 animate-pulse"
+              aria-busy="true"
+              aria-label="Loading platform connections"
+            >
+              {[1, 2, 3].map((idx) => (
+                <div key={idx} className="h-44 border-2 border-border bg-card p-4 space-y-3">
+                  <div className="h-5 w-32 bg-muted" />
+                  <div className="h-3 w-44 bg-muted/70" />
+                  <div className="h-9 w-full bg-muted mt-6" />
+                </div>
+              ))}
+            </div>
           ) : (
             <PlatformConnections
               userId="user-1"

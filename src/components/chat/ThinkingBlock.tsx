@@ -130,7 +130,7 @@ export function ThinkingBlock({
           {/* 8px square indicator */}
           {isStreaming ? (
             <span
-              className="w-2 h-2 bg-[#FF6B00] animate-pulse rounded-none shrink-0 motion-reduce:animate-none"
+              className="w-2 h-2 bg-primary animate-pulse rounded-none shrink-0 motion-reduce:animate-none"
               aria-hidden="true"
             />
           ) : (
@@ -178,10 +178,10 @@ export function ThinkingBlock({
                     {/* 14px status marks */}
                     {step.status === 'running' && (
                       <span
-                        className="w-3.5 h-3.5 border border-[#FF6B00] flex items-center justify-center shrink-0 mt-0.5 rounded-none"
+                        className="w-3.5 h-3.5 border border-primary flex items-center justify-center shrink-0 mt-0.5 rounded-none"
                         aria-label="Running"
                       >
-                        <span className="w-1.5 h-1.5 bg-[#FF6B00] rounded-none" />
+                        <span className="w-1.5 h-1.5 bg-primary rounded-none" />
                       </span>
                     )}
                     {step.status === 'done' && (

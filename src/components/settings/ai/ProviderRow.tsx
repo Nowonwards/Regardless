@@ -163,7 +163,7 @@ export function ProviderRow({
         aria-controls={`provider-body-${id}`}
         onClick={onToggle}
         onKeyDown={handleKeyDown}
-        className="grid grid-cols-[44px_minmax(0,1fr)_auto_auto] gap-4 items-center p-3.5 sm:p-4 cursor-pointer select-none focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2"
+        className="grid grid-cols-[44px_minmax(0,1fr)_auto_auto] gap-4 items-center p-3.5 sm:p-4 cursor-pointer select-none hover:bg-surface/60 transition-colors focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2"
       >
         <div className="w-11 h-11 border-2 border-border bg-background grid place-items-center shrink-0">
           <IconComponent className="h-5 w-5 text-foreground" strokeWidth={2} />
@@ -423,7 +423,7 @@ export function ProviderRow({
                 type="button"
                 onClick={onSaveKey}
                 disabled={testing || savingKey || disconnecting}
-                className="font-sans font-bold text-sm px-4 py-2 border-2 border-border bg-primary text-[#0B0B0C] cursor-pointer shadow-[4px_4px_0_0_var(--border)] active:translate-x-[2px] active:translate-y-[2px] active:shadow-[2px_2px_0_0_var(--border)] inline-flex items-center gap-2 hover:opacity-95 disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2 transition-transform"
+                className="font-sans font-bold text-sm px-4 py-2 border-2 border-border bg-primary text-primary-foreground cursor-pointer shadow-[4px_4px_0_0_var(--border)] active:translate-x-[2px] active:translate-y-[2px] active:shadow-[2px_2px_0_0_var(--border)] inline-flex items-center gap-2 hover:opacity-95 disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2 transition-transform"
               >
                 {savingKey ? (
                   <Loader2 className="h-4 w-4 animate-spin" />

@@ -220,7 +220,7 @@ export function Header({ onMenuClick, sidebarCollapsed }: HeaderProps) {
                 )}
               </Button>
             </PopoverTrigger>
-            <PopoverContent className="w-88 sm:w-96 p-0 rounded-none border border-border bg-card shadow-[6px_6px_0_0_var(--border)]" align="end">
+            <PopoverContent className="w-80 sm:w-96 p-0 rounded-none border border-border bg-card shadow-[6px_6px_0_0_var(--border)]" align="end">
               <div className="p-3.5 border-b border-border flex items-center justify-between bg-card">
                 <div className="flex items-center gap-2">
                   <span className="font-extrabold text-sm uppercase font-mono tracking-wider">Notifications</span>
@@ -297,7 +297,8 @@ export function Header({ onMenuClick, sidebarCollapsed }: HeaderProps) {
                               type="button"
                               onClick={(e) => handleMarkAsRead(item.id, e)}
                               title="Mark as read"
-                              className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-foreground p-0.5 rounded-none"
+                              aria-label="Mark notification as read"
+                              className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-muted-foreground hover:text-foreground p-0.5 rounded-none"
                             >
                               <Check className="h-3 w-3" />
                             </button>

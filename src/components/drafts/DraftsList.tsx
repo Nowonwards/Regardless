@@ -165,7 +165,7 @@ export function DraftsList({
 
   return (
     <div className="h-full flex flex-col space-y-4">
-      <div className="flex flex-col gap-3 border-b pb-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-3 border-b-2 border-border pb-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3">
           <h2 className="text-xl font-bold">Drafts</h2>
           <Badge variant="outline" className="text-sm gap-1">
@@ -244,6 +244,7 @@ export function DraftsList({
               )}
               onClick={() => setViewMode('grid')}
               aria-label="Grid view"
+              aria-pressed={viewMode === 'grid'}
             >
               <LayoutGrid className="h-4 w-4" />
             </Button>
@@ -256,6 +257,7 @@ export function DraftsList({
               )}
               onClick={() => setViewMode('list')}
               aria-label="List view"
+              aria-pressed={viewMode === 'list'}
             >
               <List className="h-4 w-4" />
             </Button>
@@ -300,7 +302,7 @@ export function DraftsList({
                 ? 'Try adjusting your filters or search terms.'
                 : 'Generate drafts from your ideation sessions to get started.'}
             </p>
-            {filterCount > 0 && (
+            {filterCount > 0 ? (
               <Button
                 variant="outline"
                 size="sm"
@@ -313,7 +315,12 @@ export function DraftsList({
                 <X className="h-3 w-3 mr-1" />
                 Clear all filters
               </Button>
-            )}
+            ) : onCreateNew ? (
+              <Button size="sm" onClick={onCreateNew}>
+                <Plus className="h-4 w-4 mr-1" />
+                New Draft
+              </Button>
+            ) : null}
           </div>
         ) : viewMode === 'grid' ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">

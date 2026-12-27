@@ -39,7 +39,7 @@ export function SaveBar({ isDirty, saving, onDiscard, onSave }: SaveBarProps) {
         type="button"
         onClick={onSave}
         disabled={saving}
-        className="font-sans font-bold text-[13px] px-[11px] py-[5px] border-2 border-background bg-primary text-[#0B0B0C] cursor-pointer hover:opacity-95 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2 transition-none"
+        className="font-sans font-bold text-[13px] px-[11px] py-[5px] border-2 border-background bg-primary text-primary-foreground cursor-pointer hover:opacity-95 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2 transition-none"
       >
         {saving ? (
           <>

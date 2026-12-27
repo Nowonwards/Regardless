@@ -425,15 +425,15 @@ export function NewsIdeationForm({
         <div
           ref={bannerRef}
           role="alert"
-          className="w-full border-2 border-red-500 bg-red-500/15 p-4 text-foreground shadow-[4px_4px_0_0_#EF4444] transition-all animate-in fade-in duration-150"
+          className="w-full border-2 border-destructive bg-destructive/10 p-4 text-foreground shadow-[4px_4px_0_0_var(--destructive)] transition-all animate-in fade-in duration-150"
         >
           <div className="flex items-start gap-3">
-            <div className="w-9 h-9 rounded-none border-2 border-red-500 bg-red-500 text-white flex items-center justify-center shrink-0 mt-0.5">
+            <div className="w-9 h-9 rounded-none border-2 border-destructive bg-destructive text-destructive-foreground flex items-center justify-center shrink-0 mt-0.5">
               <AlertTriangle className="h-5 w-5 stroke-[2.5]" />
             </div>
             <div className="flex-1 min-w-0 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="font-sans font-bold text-sm text-red-600 dark:text-red-400 uppercase tracking-wide">
+                <h3 className="font-sans font-bold text-sm text-destructive uppercase tracking-wide">
                   {aiError.title}
                 </h3>
                 <button
@@ -451,7 +451,7 @@ export function NewsIdeationForm({
               <div className="pt-2 flex items-center gap-3">
                 <Link
                   href={aiError.actionUrl}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 border-2 border-red-500 bg-red-500 text-white text-xs font-mono font-bold hover:bg-red-600 transition-colors shadow-[2px_2px_0_0_#000000] dark:shadow-[2px_2px_0_0_#ffffff]"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 border-2 border-destructive bg-destructive text-destructive-foreground text-xs font-mono font-bold hover:opacity-90 transition-opacity shadow-[2px_2px_0_0_var(--border)]"
                 >
                   <span>{aiError.actionLabel}</span>
                   <ArrowRight className="h-3.5 w-3.5 stroke-[2.5]" />
@@ -477,7 +477,7 @@ export function NewsIdeationForm({
             {aiProviderChecked && !hasConnectedAiProvider && (
               <Link
                 href="/settings?tab=ai"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 border border-red-500 bg-red-500/10 text-red-600 dark:text-red-400 font-mono text-xs font-bold hover:bg-red-500/20 shrink-0 self-start sm:self-auto"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 border border-destructive bg-destructive/10 text-destructive font-mono text-xs font-bold hover:bg-destructive/20 shrink-0 self-start sm:self-auto"
               >
                 <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                 <span>AI Provider Not Connected</span>
@@ -525,7 +525,7 @@ export function NewsIdeationForm({
                   className={cn(
                     'relative border-2 text-left p-4 flex flex-col justify-between min-h-[120px] transition-all bg-card cursor-pointer select-none',
                     isSelected
-                      ? 'border-primary shadow-[5px_5px_0_0_#FF4B1F] -translate-x-[2px] -translate-y-[2px]'
+                      ? 'border-primary shadow-[5px_5px_0_0_var(--primary)] -translate-x-[2px] -translate-y-[2px]'
                       : 'border-border hover:shadow-[3px_3px_0_0_var(--border)]'
                   )}
                 >
@@ -739,7 +739,7 @@ export function NewsIdeationForm({
                 ) : (
                   <Link
                     href="/settings?tab=ai"
-                    className="text-red-500 hover:underline flex items-center gap-1 font-mono text-xs"
+                    className="text-destructive hover:underline flex items-center gap-1 font-mono text-xs"
                   >
                     <AlertTriangle className="h-3 w-3 shrink-0" />
                     <span>Not connected • Setup</span>
@@ -757,11 +757,11 @@ export function NewsIdeationForm({
             {aiError && (
               <div
                 ref={sidebarErrorRef}
-                className="border-2 border-red-500 bg-red-500/15 p-4 space-y-3 shadow-[4px_4px_0_0_#EF4444] animate-in fade-in"
+                className="border-2 border-destructive bg-destructive/10 p-4 space-y-3 shadow-[4px_4px_0_0_var(--destructive)] animate-in fade-in"
               >
-                <div className="flex items-center justify-between gap-1 text-red-600 dark:text-red-400 font-mono text-xs font-bold uppercase tracking-wider">
+                <div className="flex items-center justify-between gap-1 text-destructive font-mono text-xs font-bold uppercase tracking-wider">
                   <div className="flex items-center gap-1.5">
-                    <AlertTriangle className="h-4 w-4 shrink-0 text-red-500" />
+                    <AlertTriangle className="h-4 w-4 shrink-0 text-destructive" />
                     <span>{aiError.title}</span>
                   </div>
                   <button
@@ -778,7 +778,7 @@ export function NewsIdeationForm({
                 </p>
                 <Link
                   href={aiError.actionUrl}
-                  className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 border-2 border-red-500 bg-red-500 text-white text-xs font-mono font-bold hover:bg-red-600 transition-colors shadow-[2px_2px_0_0_#000000]"
+                  className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 border-2 border-destructive bg-destructive text-destructive-foreground text-xs font-mono font-bold hover:opacity-90 transition-opacity shadow-[2px_2px_0_0_var(--border)]"
                 >
                   <span>{aiError.actionLabel}</span>
                   <ArrowRight className="h-3.5 w-3.5" />
@@ -794,7 +794,7 @@ export function NewsIdeationForm({
                 'w-full py-3 px-4 font-sans font-bold text-sm border-2 border-border transition-transform flex items-center justify-center gap-2',
                 selectedPlatforms.length > 0 && !isGenerating
                   ? aiError
-                    ? 'bg-red-500 text-white border-red-600 shadow-[4px_4px_0_0_#000000] hover:bg-red-600 active:translate-x-[1px] active:translate-y-[1px]'
+                    ? 'bg-destructive text-destructive-foreground border-destructive shadow-[4px_4px_0_0_var(--border)] hover:opacity-90 active:translate-x-[1px] active:translate-y-[1px]'
                     : 'bg-primary text-primary-foreground shadow-[4px_4px_0_0_var(--border)] hover:translate-x-[1px] hover:translate-y-[1px] active:translate-x-[2px] active:translate-y-[2px]'
                   : 'bg-primary text-primary-foreground opacity-40 cursor-not-allowed shadow-none'
               )}
@@ -821,7 +821,7 @@ export function NewsIdeationForm({
               <div className="text-center pt-1">
                 <Link
                   href={aiError.actionUrl}
-                  className="text-xs font-mono font-bold text-red-500 hover:underline inline-flex items-center gap-1"
+                  className="text-xs font-mono font-bold text-destructive hover:underline inline-flex items-center gap-1"
                 >
                   <span>{aiError.actionLabel}</span>
                   <ExternalLink className="h-3 w-3" />

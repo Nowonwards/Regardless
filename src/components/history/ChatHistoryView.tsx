@@ -10,7 +10,6 @@ import {
   AlertTriangle,
   Square,
   ArrowRight,
-  Loader2,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -88,7 +87,7 @@ export function ChatHistoryView({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 border-2 border-border rounded-none bg-card">
         <div className="flex items-center gap-3">
           <h2 className="font-display text-xl font-bold">Saved Chats</h2>
-          <Badge variant="outline" className="text-xs font-mono border border-border rounded-none">
+          <Badge variant="outline" className="text-xs font-mono border border-border rounded-none tabular-nums">
             {effectiveTotal} total
           </Badge>
         </div>
@@ -105,9 +104,13 @@ export function ChatHistoryView({
       </div>
 
       {isLoading ? (
-        <div className="flex items-center justify-center py-16 border-2 border-border bg-card font-mono text-xs text-muted-foreground gap-2">
-          <Loader2 className="h-4 w-4 animate-spin text-foreground" />
-          <span>Loading chat history...</span>
+        <div className="space-y-3 animate-pulse" aria-busy="true" aria-label="Loading chat history">
+          {[1, 2, 3].map((idx) => (
+            <div key={idx} className="h-24 border-2 border-border bg-card p-4 space-y-2.5">
+              <div className="h-4 w-56 bg-muted" />
+              <div className="h-3 w-80 max-w-full bg-muted/70" />
+            </div>
+          ))}
         </div>
       ) : displayedSessions.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-16 text-center text-muted-foreground border-2 border-border rounded-none bg-card px-4">
@@ -162,7 +165,7 @@ export function ChatHistoryView({
                       {hasError && (
                         <Badge
                           variant="outline"
-                          className="text-[10px] font-mono rounded-none border border-red-600 text-red-600 dark:border-red-400 dark:text-red-400 gap-1"
+                          className="text-[10px] font-mono rounded-none border border-destructive text-destructive gap-1"
                         >
                           <AlertTriangle className="h-3 w-3" />
                           Provider error

@@ -105,7 +105,7 @@ export function PlatformConnections({
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <h2 className="text-xl font-bold font-display">Platform Connections</h2>
-        <Badge variant="outline" className="text-xs font-mono border">
+        <Badge variant="outline" className="text-xs font-mono border tabular-nums">
           {safeConnections.filter((c) => c?.status === 'CONNECTED').length} of 3 connected
         </Badge>
       </div>
@@ -255,14 +255,14 @@ export function PlatformConnections({
                 </div>
 
                 {status === 'EXPIRED' && (
-                  <div className="p-2 bg-highlight text-ink border border-border rounded-none text-xs font-mono font-semibold">
+                  <div className="p-2 bg-highlight text-highlight-foreground border border-border rounded-none text-xs font-mono font-semibold">
                     <AlertCircle className="h-3.5 w-3.5 inline mr-1" />
                     Token expired. Reconnect to continue publishing.
                   </div>
                 )}
 
                 {status === 'FAILED' && connection?.errorMessage && (
-                  <div className="p-2 bg-destructive text-white border border-border rounded-none text-xs font-mono">
+                  <div className="p-2 bg-destructive text-destructive-foreground border border-border rounded-none text-xs font-mono">
                     <AlertCircle className="h-3.5 w-3.5 inline mr-1" />
                     {connection.errorMessage}
                   </div>
