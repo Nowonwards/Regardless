@@ -150,9 +150,12 @@ export function CommandPalette() {
     setLoading(true);
     setError(null);
 
+    const controller = new AbortController();
     const timer = setTimeout(async () => {
       try {
-        const res = await fetch(`/api/search?q=${encodeURIComponent(trimmed)}`);
+        const res = await fetch(`/api/search?q=${encodeURIComponent(trimmed)}`, {
+          signal: controller.signal,
+        });
         if (!res.ok) {
           throw new Error('Search failed to respond');
         }
@@ -161,14 +164,20 @@ export function CommandPalette() {
         setIdeaResults(data.ideas || []);
         setPublishedResults(data.published || []);
       } catch (err: any) {
+        if (err?.name === 'AbortError') return;
         console.error('Command palette search error:', err);
         setError('Failed to fetch search results. Please try again.');
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
       }
     }, 150);
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, [query]);
 
   const handleSelectPage = (title: string, href: string) => {

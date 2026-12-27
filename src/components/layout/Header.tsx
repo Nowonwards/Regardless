@@ -72,23 +72,60 @@ export function Header({ onMenuClick, sidebarCollapsed }: HeaderProps) {
   const [unreadCount, setUnreadCount] = useState<number>(0);
   const [popoverOpen, setPopoverOpen] = useState(false);
 
-  const fetchNotifications = async () => {
+  const fetchNotifications = async (signal?: AbortSignal): Promise<boolean> => {
     try {
-      const res = await fetch('/api/notifications');
+      const res = await fetch('/api/notifications', { signal });
       if (res.ok) {
         const data = await res.json();
         setNotifications(data.notifications || []);
         setUnreadCount(data.unreadCount || 0);
+        return true;
       }
-    } catch (err) {
+      return false;
+    } catch (err: any) {
+      if (err?.name === 'AbortError') return true;
       console.error('Failed to fetch notifications:', err);
+      return false;
     }
   };
 
   useEffect(() => {
-    fetchNotifications();
-    const interval = setInterval(fetchNotifications, 15000);
-    return () => clearInterval(interval);
+    const controller = new AbortController();
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    let failureCount = 0;
+
+    const scheduleNext = (delayMs: number) => {
+      if (timerId) clearTimeout(timerId);
+      timerId = setTimeout(async () => {
+        if (controller.signal.aborted) return;
+        if (document.visibilityState !== 'visible') {
+          scheduleNext(15000);
+          return;
+        }
+        const ok = await fetchNotifications(controller.signal);
+        failureCount = ok ? 0 : Math.min(failureCount + 1, 4);
+        const nextDelay = Math.min(15000 * Math.pow(2, failureCount), 120000);
+        scheduleNext(nextDelay);
+      }, delayMs);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        fetchNotifications(controller.signal).then((ok) => {
+          failureCount = ok ? 0 : Math.min(failureCount + 1, 4);
+        });
+      }
+    };
+
+    fetchNotifications(controller.signal);
+    scheduleNext(15000);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      controller.abort();
+      if (timerId) clearTimeout(timerId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
   }, []);
 
   const handleMarkAsRead = async (id: string, e?: React.MouseEvent) => {

@@ -30,9 +30,9 @@ import {
   startOfMonth,
   endOfMonth,
   eachDayOfInterval,
-  isSameDay,
   startOfDay,
   addDays,
+  addMonths,
   isToday,
   isWeekend,
   isBefore,
@@ -40,10 +40,19 @@ import {
 
 export type CalendarViewType = 'month' | 'week' | 'day' | 'agenda';
 
+/**
+ * Formats a Date into a local yyyy-MM-dd key so calendar bucketing matches
+ * the user's local timezone instead of shifting across UTC boundaries.
+ */
+export function getLocalDayKey(date: Date | string): string {
+  return format(new Date(date), 'yyyy-MM-dd');
+}
+
 interface CalendarViewProps {
   posts: PostWithRelations[];
   onPostClick: (post: PostWithRelations) => void;
   onCreatePost: (date: Date, platform?: Platform) => void;
+  onDateChange?: (date: Date) => void;
 }
 
 const PLATFORM_CONFIG: Record<Platform, { name: string; borderAccent: string; pillClass: string; icon: React.ReactNode }> = {
@@ -78,10 +87,15 @@ const STATUS_BADGES: Record<PostStatus, { label: string; className: string }> = 
   FAILED: { label: 'FAILED', className: 'badge-failed' },
 };
 
-export function CalendarView({ posts, onPostClick, onCreatePost }: CalendarViewProps) {
+export function CalendarView({ posts, onPostClick, onCreatePost, onDateChange }: CalendarViewProps) {
   const [currentDate, setCurrentDate] = useState<Date>(new Date());
   const [viewType, setViewType] = useState<CalendarViewType>('week');
   const [inspectingPost, setInspectingPost] = useState<PostWithRelations | null>(null);
+
+  const updateCurrentDate = (next: Date) => {
+    setCurrentDate(next);
+    onDateChange?.(next);
+  };
 
   const isPastDate = (day: Date) => {
     return isBefore(startOfDay(day), startOfDay(new Date()));
@@ -106,18 +120,22 @@ export function CalendarView({ posts, onPostClick, onCreatePost }: CalendarViewP
   };
 
   const navigate = (direction: 'prev' | 'next') => {
-    setCurrentDate((prev) => {
-      switch (viewType) {
-        case 'day':
-          return addDays(prev, direction === 'next' ? 1 : -1);
-        case 'week':
-          return addDays(prev, direction === 'next' ? 7 : -7);
-        case 'month':
-          return addDays(prev, direction === 'next' ? 30 : -30);
-        case 'agenda':
-          return prev;
-      }
-    });
+    const delta = direction === 'next' ? 1 : -1;
+    let next = currentDate;
+    switch (viewType) {
+      case 'day':
+        next = addDays(currentDate, delta);
+        break;
+      case 'week':
+        next = addDays(currentDate, delta * 7);
+        break;
+      case 'month':
+        next = addMonths(currentDate, delta);
+        break;
+      case 'agenda':
+        return;
+    }
+    updateCurrentDate(next);
   };
 
   const visibleDays = getVisibleDays();
@@ -126,7 +144,7 @@ export function CalendarView({ posts, onPostClick, onCreatePost }: CalendarViewP
     posts.forEach((post) => {
       const rawDate = post.publishedAt || post.scheduledAt || (post.status === 'POSTED' ? post.updatedAt : null);
       if (!rawDate) return;
-      const key = new Date(rawDate).toISOString().split('T')[0];
+      const key = getLocalDayKey(rawDate);
       if (!map.has(key)) map.set(key, []);
       map.get(key)!.push(post);
     });
@@ -150,7 +168,7 @@ export function CalendarView({ posts, onPostClick, onCreatePost }: CalendarViewP
           <Button
             variant="outline"
             size="sm"
-            onClick={() => setCurrentDate(new Date())}
+            onClick={() => updateCurrentDate(new Date())}
             className="h-7 text-xs rounded-none font-mono font-medium px-2.5 border border-border"
           >
             Today
@@ -199,7 +217,7 @@ export function CalendarView({ posts, onPostClick, onCreatePost }: CalendarViewP
               <Calendar
                 mode="single"
                 selected={currentDate}
-                onSelect={(date) => date && setCurrentDate(date)}
+                onSelect={(date) => date && updateCurrentDate(date)}
               />
             </PopoverContent>
           </Popover>
@@ -258,7 +276,7 @@ export function CalendarView({ posts, onPostClick, onCreatePost }: CalendarViewP
             {/* Day Columns */}
             <div className="flex-1 min-h-0 grid grid-cols-7 divide-x divide-border-subtle overflow-hidden">
               {visibleDays.map((day) => {
-                const dayKey = day.toISOString().split('T')[0];
+                const dayKey = getLocalDayKey(day);
                 const dayPosts = postsByDay.get(dayKey) || [];
                 const today = isToday(day);
                 const weekend = isWeekend(day);
@@ -355,7 +373,7 @@ export function CalendarView({ posts, onPostClick, onCreatePost }: CalendarViewP
               <div>
                 <h3 className="text-base font-bold">{format(currentDate, 'EEEE, MMMM d, yyyy')}</h3>
                 <p className="text-xs text-muted-foreground font-mono">
-                  {(postsByDay.get(currentDate.toISOString().split('T')[0]) || []).length} post(s) scheduled or published
+                  {(postsByDay.get(getLocalDayKey(currentDate)) || []).length} post(s) scheduled or published
                 </p>
               </div>
               {!isPastDate(currentDate) && (
@@ -367,7 +385,7 @@ export function CalendarView({ posts, onPostClick, onCreatePost }: CalendarViewP
             </div>
 
             <div className="space-y-2.5">
-              {(postsByDay.get(currentDate.toISOString().split('T')[0]) || []).length === 0 ? (
+              {(postsByDay.get(getLocalDayKey(currentDate)) || []).length === 0 ? (
                 <div className="flex flex-col items-center justify-center py-14 px-4 border-2 border-dashed border-border bg-surface/40 text-center">
                   <CalendarDays className="h-8 w-8 text-muted-foreground mb-2.5" />
                   <h4 className="font-sans text-sm font-bold text-foreground mb-1">
@@ -386,7 +404,7 @@ export function CalendarView({ posts, onPostClick, onCreatePost }: CalendarViewP
                   )}
                 </div>
               ) : (
-                (postsByDay.get(currentDate.toISOString().split('T')[0]) || []).map((post) => {
+                (postsByDay.get(getLocalDayKey(currentDate)) || []).map((post) => {
                   const config = PLATFORM_CONFIG[post.platform];
                   const postDate = post.publishedAt || post.scheduledAt || post.updatedAt;
 
@@ -462,7 +480,7 @@ export function CalendarView({ posts, onPostClick, onCreatePost }: CalendarViewP
                 return allDays.map((day) => {
                   const today = isToday(day);
                   const isCurrentMonth = day.getMonth() === currentDate.getMonth();
-                  const dayKey = day.toISOString().split('T')[0];
+                  const dayKey = getLocalDayKey(day);
                   const dayPosts = postsByDay.get(dayKey) || [];
                   const isPast = isPastDate(day);
 

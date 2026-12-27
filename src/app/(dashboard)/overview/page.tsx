@@ -79,7 +79,15 @@ export default async function OverviewPage() {
   let queuePostsRaw: any[] = [];
 
   try {
-    const results = await Promise.all([
+    const [
+      scheduledThisWeekResult,
+      statusGroups,
+      nextPostResult,
+      ideasResult,
+      weekPostsResult,
+      failedPostResult,
+      queuePostsResult,
+    ] = await Promise.all([
       prisma.post.count({
         where: {
           userId,
@@ -90,17 +98,10 @@ export default async function OverviewPage() {
           },
         },
       }),
-      prisma.post.count({
-        where: {
-          userId,
-          status: { in: ['DRAFTED', 'IN_REVISION'] },
-        },
-      }),
-      prisma.post.count({
-        where: {
-          userId,
-          status: 'FAILED',
-        },
+      prisma.post.groupBy({
+        by: ['status'],
+        where: { userId },
+        _count: { _all: true },
       }),
       prisma.post.findFirst({
         where: {
@@ -117,11 +118,6 @@ export default async function OverviewPage() {
         },
       }),
       prisma.idea.count({ where: { userId } }),
-      prisma.post.count({ where: { userId, status: 'DRAFTED' } }),
-      prisma.post.count({ where: { userId, status: 'IN_REVISION' } }),
-      prisma.post.count({ where: { userId, status: 'APPROVED' } }),
-      prisma.post.count({ where: { userId, status: 'SCHEDULED' } }),
-      prisma.post.count({ where: { userId, status: 'POSTED' } }),
       prisma.post.findMany({
         where: {
           userId,
@@ -153,21 +149,24 @@ export default async function OverviewPage() {
       }),
     ]);
 
-    [
-      scheduledThisWeekCount,
-      needsApprovalCount,
-      failedCount,
-      nextPostRaw,
-      ideasCount,
-      draftedCount,
-      revisionCount,
-      approvedCount,
-      scheduledCount,
-      postedCount,
-      weekPostsRaw,
-      failedPostRaw,
-      queuePostsRaw,
-    ] = results;
+    const statusCountMap = new Map<string, number>();
+    for (const group of statusGroups) {
+      statusCountMap.set(group.status, group._count._all);
+    }
+
+    scheduledThisWeekCount = scheduledThisWeekResult;
+    draftedCount = statusCountMap.get('DRAFTED') || 0;
+    revisionCount = statusCountMap.get('IN_REVISION') || 0;
+    approvedCount = statusCountMap.get('APPROVED') || 0;
+    scheduledCount = statusCountMap.get('SCHEDULED') || 0;
+    postedCount = statusCountMap.get('POSTED') || 0;
+    failedCount = statusCountMap.get('FAILED') || 0;
+    needsApprovalCount = draftedCount + revisionCount;
+    nextPostRaw = nextPostResult;
+    ideasCount = ideasResult;
+    weekPostsRaw = weekPostsResult;
+    failedPostRaw = failedPostResult;
+    queuePostsRaw = queuePostsResult;
   } catch (error: any) {
     const errorSummary = error?.message?.split('\n')?.[0] || 'Database query error';
     console.warn(`[OverviewPage] Notice: Database query failed (${errorSummary}). Using default empty state.`);

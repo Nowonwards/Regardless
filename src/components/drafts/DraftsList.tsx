@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { Filter, Search, Plus, LayoutGrid, List, X, Calendar as CalendarIcon, ChevronRight, Clock, Video, Play } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -18,6 +18,7 @@ interface PostWithRelationsExtended extends PostWithRelations {
 
 interface DraftsListProps {
   posts: PostWithRelationsExtended[];
+  initialPostId?: string | null;
   onRevise: (postId: string, feedback: string) => void;
   onApprove: (postId: string) => void;
   onSchedule: (postId: string, date: Date) => void;
@@ -77,6 +78,7 @@ const platformBadgeConfig: Record<Platform, { label: string; className: string }
 
 export function DraftsList({
   posts,
+  initialPostId,
   onRevise,
   onApprove,
   onSchedule,
@@ -90,6 +92,16 @@ export function DraftsList({
   const [sortBy, setSortBy] = useState('updated-desc');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [selectedPost, setSelectedPost] = useState<PostWithRelationsExtended | null>(null);
+  const consumedInitialPostIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!initialPostId || consumedInitialPostIdRef.current === initialPostId) return;
+    const match = posts.find((p) => p.id === initialPostId);
+    if (match) {
+      consumedInitialPostIdRef.current = initialPostId;
+      setSelectedPost(match);
+    }
+  }, [initialPostId, posts]);
 
   const filteredPosts = useMemo(() => {
     let result = posts.filter((post) => {
@@ -167,8 +179,7 @@ export function DraftsList({
     <div className="h-full flex flex-col space-y-4">
       <div className="flex flex-col gap-3 border-b-2 border-border pb-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3">
-          <h2 className="text-xl font-bold">Drafts</h2>
-          <Badge variant="outline" className="text-sm gap-1">
+          <Badge variant="outline" className="text-xs font-mono gap-1 tabular-nums">
             <span>{filteredPosts.length}</span>
             <span className="text-muted-foreground">of {posts.length}</span>
           </Badge>

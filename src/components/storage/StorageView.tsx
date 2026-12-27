@@ -214,7 +214,7 @@ export function StorageView({ openSetupInitially = false }: { openSetupInitially
             <video
               src={asset.url}
               controls
-              preload="metadata"
+              preload="none"
               className="w-full h-full object-cover bg-black"
             />
           ) : (

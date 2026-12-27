@@ -798,7 +798,7 @@ export function DraftPreview({
                                 {slide.type}
                               </Badge>
                               {slideStatus?.status === 'failed' && (
-                                <Badge variant="outline" className="text-[10px] font-mono border-red-500 text-red-500">
+                                <Badge variant="outline" className="text-[10px] font-mono border-destructive text-destructive">
                                   AI Failed (Fallback Ready)
                                 </Badge>
                               )}

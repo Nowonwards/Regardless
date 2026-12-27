@@ -21,6 +21,7 @@ import {
   Film,
 } from 'lucide-react';
 import { Toggle } from '@/components/ui/toggle-switch';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Platform, IdeaContent, PostFormat } from '@/types';
 import {
   extractStyleOverridesFromPrompt,
@@ -83,6 +84,8 @@ interface ChatInterfaceProps {
   onIdeasGenerated?: (ideas: IdeaContent[]) => void;
   onSessionUpdate?: (title: string, newSessionId?: string) => void;
   injectedIdeas?: IdeaContent[];
+  initialPrompt?: string | null;
+  initialPlatform?: Platform | null;
 }
 
 type SelectableIdeaFormat = 'carousel' | 'single-image' | 'video';
@@ -228,16 +231,23 @@ export function ChatInterface({
   onIdeasGenerated,
   onSessionUpdate,
   injectedIdeas,
+  initialPrompt,
+  initialPlatform,
 }: ChatInterfaceProps) {
   const router = useRouter();
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const isInitialMount = useRef(true);
+  const consumedPromptRef = useRef<string | null>(null);
+  const [pendingBatchIdeas, setPendingBatchIdeas] = useState<IdeaContent[] | null>(null);
 
   const effectiveConnected = connectedPlatforms !== undefined ? connectedPlatforms : initialPlatforms;
 
   const [selectedPlatforms, setSelectedPlatforms] = useState<Platform[]>(() => {
+    if (initialPlatform && (effectiveConnected.length === 0 || effectiveConnected.includes(initialPlatform))) {
+      return [initialPlatform];
+    }
     if (effectiveConnected.length > 0) return effectiveConnected;
     return ['INSTAGRAM'];
   });
@@ -245,14 +255,23 @@ export function ChatInterface({
   useEffect(() => {
     if (connectedPlatforms && connectedPlatforms.length > 0) {
       setSelectedPlatforms((prev) => {
+        if (initialPlatform && connectedPlatforms.includes(initialPlatform)) {
+          return [initialPlatform];
+        }
         const valid = prev.filter((p) => connectedPlatforms.includes(p));
         return valid.length > 0 ? valid : [connectedPlatforms[0]];
       });
     }
-  }, [connectedPlatforms]);
+  }, [connectedPlatforms, initialPlatform]);
 
   const [searchNews, setSearchNews] = useState(true);
   const [inputMessage, setInputMessage] = useState('');
+
+  useEffect(() => {
+    if (!initialPrompt || consumedPromptRef.current === initialPrompt) return;
+    consumedPromptRef.current = initialPrompt;
+    setInputMessage(initialPrompt);
+  }, [initialPrompt]);
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
   const [streamingContent, setStreamingContent] = useState('');
@@ -791,22 +810,8 @@ export function ChatInterface({
     }
   };
 
-  const handleGenerateDrafts = async () => {
-    const allIdeas = messages.flatMap((m) => m.ideas || []);
-    const targetIdeas = allIdeas
-      .filter((i) => selectedIdeaIds.has(i.id))
-      .map((i) => ({
-        ...i,
-        suggestedFormat: (ideaFormatOverrides[i.id] || i.suggestedFormat) as PostFormat,
-      }));
+  const executeGenerateDrafts = async (targetIdeas: IdeaContent[]) => {
     if (targetIdeas.length === 0) return;
-
-    if (targetIdeas.length > 3) {
-      const confirmed = window.confirm(
-        `You selected ${targetIdeas.length} ideas. Generating slides and reels makes paid API calls per asset—continue?`
-      );
-      if (!confirmed) return;
-    }
 
     setIsDraftingBatch(true);
     const startTime = Date.now();
@@ -897,6 +902,24 @@ export function ChatInterface({
     } finally {
       setIsDraftingBatch(false);
     }
+  };
+
+  const handleGenerateDrafts = async () => {
+    const allIdeas = messages.flatMap((m) => m.ideas || []);
+    const targetIdeas = allIdeas
+      .filter((i) => selectedIdeaIds.has(i.id))
+      .map((i) => ({
+        ...i,
+        suggestedFormat: (ideaFormatOverrides[i.id] || i.suggestedFormat) as PostFormat,
+      }));
+    if (targetIdeas.length === 0) return;
+
+    if (targetIdeas.length > 3) {
+      setPendingBatchIdeas(targetIdeas);
+      return;
+    }
+
+    await executeGenerateDrafts(targetIdeas);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -1084,7 +1107,7 @@ export function ChatInterface({
 
                       {!isUser && message.errorMessage ? (
                         <div className="space-y-3">
-                          <div className="font-mono text-xs font-bold uppercase tracking-wider text-red-600 dark:text-red-400">
+                          <div className="font-mono text-xs font-bold uppercase tracking-wider text-destructive">
                             AI Provider Notice
                           </div>
                           <p className="whitespace-pre-wrap font-sans text-sm text-foreground">
@@ -1654,6 +1677,24 @@ export function ChatInterface({
           </div>
         </div>
       </section>
+
+      <ConfirmDialog
+        open={Boolean(pendingBatchIdeas)}
+        onOpenChange={(open) => {
+          if (!open) setPendingBatchIdeas(null);
+        }}
+        title="Generate large draft batch?"
+        description={`You selected ${pendingBatchIdeas?.length || 0} ideas. Generating slides and reels makes paid API calls per asset. Continue?`}
+        confirmLabel="Generate drafts"
+        isLoading={isDraftingBatch}
+        onConfirm={async () => {
+          const ideasToRun = pendingBatchIdeas;
+          setPendingBatchIdeas(null);
+          if (ideasToRun) {
+            await executeGenerateDrafts(ideasToRun);
+          }
+        }}
+      />
     </div>
   );
 }

@@ -3,6 +3,7 @@
 import React, { useTransition } from 'react';
 import Link from 'next/link';
 import { format, addDays, isSameDay, formatDistanceToNow } from 'date-fns';
+import { useToast } from '@/hooks/use-toast';
 import { publishNowAction, retryPostAction } from './actions';
 import styles from './overview.module.css';
 
@@ -64,13 +65,28 @@ export function OverviewClient({
   queuePosts,
 }: OverviewClientProps) {
   const [isPending, startTransition] = useTransition();
+  const { toast } = useToast();
 
   const handlePublishNow = (postId: string) => {
     startTransition(async () => {
       try {
-        await publishNowAction(postId);
+        const res = await publishNowAction(postId);
+        if (res?.success) {
+          toast({ title: 'Post published', description: 'Your post is now live.' });
+        } else {
+          toast({
+            title: 'Publish failed',
+            description: 'Could not publish this post. Check platform connections and try again.',
+            variant: 'destructive',
+          });
+        }
       } catch (err) {
         console.error('Failed to publish now:', err);
+        toast({
+          title: 'Publish error',
+          description: 'An unexpected error occurred while publishing.',
+          variant: 'destructive',
+        });
       }
     });
   };
@@ -78,9 +94,23 @@ export function OverviewClient({
   const handleRetry = (postId: string) => {
     startTransition(async () => {
       try {
-        await retryPostAction(postId);
+        const res = await retryPostAction(postId);
+        if (res?.success) {
+          toast({ title: 'Retry succeeded', description: 'The post has been published.' });
+        } else {
+          toast({
+            title: 'Retry failed',
+            description: 'Reconnect the platform in Settings and try again.',
+            variant: 'destructive',
+          });
+        }
       } catch (err) {
         console.error('Failed to retry post:', err);
+        toast({
+          title: 'Retry error',
+          description: 'An unexpected error occurred while retrying.',
+          variant: 'destructive',
+        });
       }
     });
   };
@@ -336,7 +366,7 @@ export function OverviewClient({
                 `The ${PLATFORM_NAME[failedPost.platform] || failedPost.platform} connection expired. Reconnect it, then retry.`}
             </p>
             <div className={styles.act} style={{ margin: 0 }}>
-              <Link className={`${styles.btn} ${styles.btnSm} ${styles.btnBlue}`} href="/settings">
+              <Link className={`${styles.btn} ${styles.btnSm} ${styles.btnBlue}`} href="/settings?tab=platforms">
                 Reconnect {PLATFORM_NAME[failedPost.platform] || failedPost.platform}
               </Link>
               <button
