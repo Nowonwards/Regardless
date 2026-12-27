@@ -58,18 +58,17 @@ export function Sidebar({ collapsed = false, onToggleCollapse, isMobile = false,
         <Link href="/" className="flex items-center gap-2 group py-1 text-sidebar-foreground" aria-label="Regardless home">
           <Logo size={28} showWordmark={!collapsed || isMobile} className="text-sidebar-foreground" wordmarkClassName="text-sidebar-foreground" />
         </Link>
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={isMobile ? onCloseMobile : onToggleCollapse}
-          className={cn(
-            'h-7 w-7 shrink-0 text-sidebar-muted hover:text-sidebar-foreground rounded-none border border-transparent hover:border-sidebar-border hover:bg-sidebar-surface',
-            collapsed && !isMobile && 'absolute -right-3.5 top-4 h-7 w-7 rounded-none border border-border bg-sidebar text-sidebar-foreground shadow-none'
-          )}
-          aria-label={isMobile ? 'Close sidebar' : collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-        >
-          {isMobile ? <ChevronLeft className="h-4 w-4" /> : collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
-        </Button>
+        {isMobile && (
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={onCloseMobile}
+            className="h-7 w-7 shrink-0 text-sidebar-muted hover:text-sidebar-foreground rounded-none border border-transparent hover:border-sidebar-border hover:bg-sidebar-surface"
+            aria-label="Close sidebar"
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </Button>
+        )}
       </div>
 
       {/* Navigation Links */}
@@ -100,47 +99,71 @@ export function Sidebar({ collapsed = false, onToggleCollapse, isMobile = false,
         })}
       </nav>
 
-      {/* Footer / Appearance Toggle */}
+      {/* Footer / Collapse Control & Appearance Toggle */}
       <div className="p-3 border-t border-border bg-sidebar">
-        {!collapsed ? (
-          <div className="space-y-1.5">
-            <p className="px-1 text-[10px] font-mono font-bold tracking-wider uppercase text-sidebar-muted">Appearance</p>
-            <div className="grid grid-cols-2 gap-1 rounded-none bg-sidebar-surface p-1 border border-sidebar-border">
+        {!collapsed || isMobile ? (
+          <div className="space-y-3">
+            {!isMobile && (
               <button
                 type="button"
-                className={cn(
-                  'h-7 text-xs rounded-none border font-mono font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-none',
-                  isDark ? 'bg-primary text-primary-foreground border-border' : 'bg-transparent text-sidebar-muted border-transparent hover:text-sidebar-foreground'
-                )}
-                onClick={() => setTheme('dark')}
-                aria-pressed={isDark}
+                onClick={onToggleCollapse}
+                aria-label="Collapse sidebar"
+                title="Collapse sidebar"
+                className="h-8 w-full px-2.5 rounded-none border border-sidebar-border bg-sidebar-surface text-sidebar-muted hover:text-sidebar-foreground hover:border-sidebar-foreground/50 font-mono text-[10px] font-bold uppercase tracking-wider flex items-center justify-between transition-colors"
               >
-                <Moon className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
-                <span>Dark</span>
+                <span>Collapse</span>
+                <ChevronLeft className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
               </button>
-              <button
-                type="button"
-                className={cn(
-                  'h-7 text-xs rounded-none border font-mono font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-none',
-                  !isDark ? 'bg-primary text-primary-foreground border-border' : 'bg-transparent text-sidebar-muted border-transparent hover:text-sidebar-foreground'
-                )}
-                onClick={() => setTheme('light')}
-                aria-pressed={!isDark}
-              >
-                <Sun className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
-                <span>Light</span>
-              </button>
+            )}
+            <div className="space-y-1.5">
+              <p className="px-1 text-[10px] font-mono font-bold tracking-wider uppercase text-sidebar-muted">Appearance</p>
+              <div className="grid grid-cols-2 gap-1 rounded-none bg-sidebar-surface p-1 border border-sidebar-border">
+                <button
+                  type="button"
+                  className={cn(
+                    'h-7 text-xs rounded-none border font-mono font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-none',
+                    isDark ? 'bg-primary text-primary-foreground border-border' : 'bg-transparent text-sidebar-muted border-transparent hover:text-sidebar-foreground'
+                  )}
+                  onClick={() => setTheme('dark')}
+                  aria-pressed={isDark}
+                >
+                  <Moon className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+                  <span>Dark</span>
+                </button>
+                <button
+                  type="button"
+                  className={cn(
+                    'h-7 text-xs rounded-none border font-mono font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-none',
+                    !isDark ? 'bg-primary text-primary-foreground border-border' : 'bg-transparent text-sidebar-muted border-transparent hover:text-sidebar-foreground'
+                  )}
+                  onClick={() => setTheme('light')}
+                  aria-pressed={!isDark}
+                >
+                  <Sun className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+                  <span>Light</span>
+                </button>
+              </div>
             </div>
           </div>
         ) : (
-          <div className="flex justify-center">
+          <div className="flex flex-col items-center gap-2">
             <button
               type="button"
-              className="h-8 w-8 rounded-none border border-sidebar-border bg-sidebar-surface flex items-center justify-center text-sidebar-foreground hover:bg-primary hover:text-primary-foreground"
+              onClick={onToggleCollapse}
+              aria-label="Expand sidebar"
+              title="Expand sidebar"
+              className="h-8 w-8 rounded-none border border-sidebar-border bg-sidebar-surface flex items-center justify-center text-sidebar-muted hover:text-sidebar-foreground hover:border-sidebar-foreground/50 transition-colors"
+            >
+              <ChevronRight className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="h-8 w-8 rounded-none border border-sidebar-border bg-sidebar-surface flex items-center justify-center text-sidebar-foreground hover:bg-primary hover:text-primary-foreground transition-colors"
               onClick={() => setTheme(isDark ? 'light' : 'dark')}
               aria-label="Toggle theme"
+              title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
             >
-              {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+              {isDark ? <Sun className="h-4 w-4" aria-hidden="true" /> : <Moon className="h-4 w-4" aria-hidden="true" />}
             </button>
           </div>
         )}
