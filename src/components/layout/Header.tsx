@@ -4,7 +4,6 @@ import {
   Bell,
   Menu,
   Search,
-  X,
   CheckCheck,
   Rocket,
   AlertTriangle,
@@ -18,7 +17,6 @@ import { SignInButton, SignUpButton, Show, UserButton } from '@clerk/nextjs';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import { cn } from '@/lib/utils';
 import { useCommandPalette } from '@/components/command-palette/use-command-palette';
 
@@ -257,8 +255,11 @@ export function Header({ onMenuClick, sidebarCollapsed }: HeaderProps) {
                 )}
               </Button>
             </PopoverTrigger>
-            <PopoverContent className="w-80 sm:w-96 p-0 rounded-none border border-border bg-card shadow-[6px_6px_0_0_var(--border)]" align="end">
-              <div className="p-3.5 border-b border-border flex items-center justify-between bg-card">
+            <PopoverContent
+              className="w-80 sm:w-96 max-w-[calc(100vw-2rem)] max-h-[min(460px,calc(100vh-5rem))] flex flex-col overflow-hidden p-0 rounded-none border border-border bg-card shadow-[6px_6px_0_0_var(--border)]"
+              align="end"
+            >
+              <div className="shrink-0 p-3.5 border-b border-border flex items-center justify-between gap-2 bg-card">
                 <div className="flex items-center gap-2">
                   <span className="font-extrabold text-sm uppercase font-mono tracking-wider">Notifications</span>
                   {unreadCount > 0 && (
@@ -280,7 +281,10 @@ export function Header({ onMenuClick, sidebarCollapsed }: HeaderProps) {
                 )}
               </div>
 
-              <ScrollArea className="max-h-[380px] divide-y-2 divide-border">
+              <div
+                data-testid="notifications-scroll-container"
+                className="flex-1 min-h-0 max-h-[380px] overflow-y-auto overflow-x-hidden overscroll-contain"
+              >
                 {notifications.length === 0 ? (
                   <div className="p-8 text-center space-y-2">
                     <div className="mx-auto w-10 h-10 rounded-none border border-border bg-muted flex items-center justify-center text-muted-foreground">
@@ -292,29 +296,29 @@ export function Header({ onMenuClick, sidebarCollapsed }: HeaderProps) {
                     </p>
                   </div>
                 ) : (
-                  <div className="divide-y-2 divide-border">
+                  <div className="divide-y divide-border">
                     {notifications.map((item) => (
                       <div
                         key={item.id}
                         onClick={() => handleNotificationClick(item)}
                         className={cn(
-                          'p-3.5 flex items-start gap-3 cursor-pointer hover:bg-muted relative group transition-none',
+                          'p-3.5 flex items-start gap-3 w-full min-w-0 cursor-pointer hover:bg-muted relative group transition-none',
                           !item.read && 'bg-muted/40'
                         )}
                       >
                         {getNotificationIcon(item.type)}
 
                         <div className="flex-1 min-w-0 space-y-1">
-                          <div className="flex items-center justify-between gap-1">
-                            <p className={cn('text-xs line-clamp-1', !item.read ? 'font-bold text-foreground font-sans' : 'font-medium text-foreground/80 font-sans')}>
+                          <div className="flex items-start justify-between gap-2 min-w-0">
+                            <p className={cn('text-xs line-clamp-1 min-w-0 flex-1 break-words', !item.read ? 'font-bold text-foreground font-sans' : 'font-medium text-foreground/80 font-sans')}>
                               {item.title}
                             </p>
-                            <span className="text-[10px] font-mono text-muted-foreground shrink-0 font-medium">
+                            <span className="text-[10px] font-mono text-muted-foreground shrink-0 whitespace-nowrap font-medium">
                               {formatTimeAgo(item.createdAt)}
                             </span>
                           </div>
 
-                          <p className="text-[11px] text-muted-foreground line-clamp-2 leading-relaxed">
+                          <p className="text-[11px] text-muted-foreground line-clamp-2 leading-relaxed break-words">
                             {item.message}
                           </p>
 
@@ -345,7 +349,7 @@ export function Header({ onMenuClick, sidebarCollapsed }: HeaderProps) {
                     ))}
                   </div>
                 )}
-              </ScrollArea>
+              </div>
             </PopoverContent>
           </Popover>
 
