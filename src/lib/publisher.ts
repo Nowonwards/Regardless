@@ -46,6 +46,10 @@ export abstract class BasePublisher implements PlatformPublisher {
     mediaType: 'image' | 'video' | 'carousel';
     hashtags: string[];
     altText: string;
+    link?: string;
+    boardId?: string;
+    title?: string;
+    affiliateDisclosure?: boolean;
   } {
     const appUrl = getAppUrl();
     const totalSlides = content.slides.length;
@@ -95,6 +99,12 @@ export abstract class BasePublisher implements PlatformPublisher {
       mediaType,
       hashtags: content.hashtags,
       altText: altTexts,
+      ...(content.destinationUrl ? { link: content.destinationUrl } : {}),
+      ...(content.boardId ? { boardId: content.boardId } : {}),
+      ...(content.slides?.[0]?.headline ? { title: content.slides[0].headline } : {}),
+      ...(typeof content.affiliateDisclosure === 'boolean'
+        ? { affiliateDisclosure: content.affiliateDisclosure }
+        : {}),
     };
   }
 }

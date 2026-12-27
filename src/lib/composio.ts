@@ -15,6 +15,8 @@ import {
 } from './creative-direction';
 import { saveAssetFile } from './storage/local-storage';
 import { decryptSecret } from './crypto';
+import { appendAffiliateDisclosure } from './pinterest-affiliate';
+import type { PinterestBoard } from '@/types';
 
 export type { SlideTypographyData };
 export { buildGeminiImagePrompt };
@@ -645,6 +647,35 @@ async function publishLinkedInContent(
 }
 
 /**
+ * Fetches the user's connected Pinterest boards via Composio PINTEREST_LIST_BOARDS.
+ */
+export async function listPinterestBoards(userId: string): Promise<PinterestBoard[]> {
+  try {
+    const session = await composioClient.create(userId);
+    const boardsRes = await session.execute('PINTEREST_LIST_BOARDS', {});
+    if (boardsRes.error) {
+      throw new Error(String(boardsRes.error));
+    }
+
+    const boardsData = boardsRes.data as Record<string, unknown> | undefined;
+    const rawList = (boardsData?.items || boardsData?.boards || []) as Array<Record<string, unknown>>;
+
+    return rawList
+      .filter((b) => b && (b.id || b.name))
+      .map((b) => ({
+        id: String(b.id || ''),
+        name: String(b.name || 'Untitled Board'),
+        ...(typeof b.description === 'string' && b.description ? { description: b.description } : {}),
+        ...(typeof b.privacy === 'string' ? { privacy: b.privacy } : {}),
+        ...(typeof b.pin_count === 'number' ? { pinCount: b.pin_count } : {}),
+      }))
+      .filter((b) => b.id.length > 0);
+  } catch (err) {
+    throw new Error(formatComposioError(err));
+  }
+}
+
+/**
  * Publishes a Pin to Pinterest via Composio using PINTEREST_LIST_BOARDS + PINTEREST_CREATE_PIN.
  */
 async function publishPinterestContent(
@@ -655,23 +686,31 @@ async function publishPinterestContent(
     mediaType: 'image' | 'video' | 'carousel';
     hashtags?: string[];
     altText?: string;
+    link?: string;
+    boardId?: string;
+    title?: string;
+    affiliateDisclosure?: boolean;
   }
 ): Promise<{ postId: string; url: string }> {
-  const fullCaption = formatCaptionWithHashtags(content.caption, content.hashtags);
+  const rawDescription = formatCaptionWithHashtags(content.caption, content.hashtags);
+  const fullDescription = appendAffiliateDisclosure(rawDescription, content.affiliateDisclosure);
 
   if (!content.mediaUrls || content.mediaUrls.length === 0) {
     throw new Error('No media URL found to publish to Pinterest');
   }
 
-  // Resolve target board_id from the user's Pinterest boards
-  const boardsRes = await session.execute('PINTEREST_LIST_BOARDS', {});
-  if (boardsRes.error) {
-    throw new Error(boardsRes.error || 'Failed to fetch Pinterest boards');
-  }
+  let boardId = content.boardId?.trim() || '';
+  if (!boardId) {
+    // Resolve fallback target board_id from the user's Pinterest boards
+    const boardsRes = await session.execute('PINTEREST_LIST_BOARDS', {});
+    if (boardsRes.error) {
+      throw new Error(boardsRes.error || 'Failed to fetch Pinterest boards');
+    }
 
-  const boardsData = boardsRes.data as Record<string, unknown> | undefined;
-  const boardList = (boardsData?.items || boardsData?.boards || []) as Array<{ id?: string }>;
-  const boardId = boardList[0]?.id;
+    const boardsData = boardsRes.data as Record<string, unknown> | undefined;
+    const boardList = (boardsData?.items || boardsData?.boards || []) as Array<{ id?: string }>;
+    boardId = boardList[0]?.id || '';
+  }
 
   if (!boardId) {
     throw new Error(
@@ -680,7 +719,7 @@ async function publishPinterestContent(
   }
 
   const { buffer } = await prepareMediaJpeg(content.mediaUrls[0], 0);
-  const titleLine = (content.caption || content.altText || 'Published via Regardless')
+  const titleLine = (content.title || content.caption || content.altText || 'Published via Regardless')
     .split('\n')[0]
     .trim()
     .slice(0, 100);
@@ -688,13 +727,17 @@ async function publishPinterestContent(
   const payload: Record<string, unknown> = {
     board_id: boardId,
     title: titleLine || 'Published via Regardless',
-    description: fullCaption.slice(0, 800),
+    description: fullDescription.slice(0, 800),
     media_source: {
       source_type: 'image_base64',
       content_type: 'image/jpeg',
       data: buffer.toString('base64'),
     },
   };
+
+  if (content.link && /^https?:\/\//i.test(content.link.trim())) {
+    payload.link = content.link.trim();
+  }
 
   if (content.altText) {
     payload.alt_text = content.altText.slice(0, 500);
@@ -733,6 +776,10 @@ export async function publishToPlatform(
     mediaType: 'image' | 'video' | 'carousel';
     hashtags?: string[];
     altText?: string;
+    link?: string;
+    boardId?: string;
+    title?: string;
+    affiliateDisclosure?: boolean;
   }
 ): Promise<{ postId: string; url: string }> {
   try {

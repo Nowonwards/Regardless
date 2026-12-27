@@ -60,6 +60,10 @@ const CloudinarySetupCard = dynamic(
   () => import('@/components/storage/CloudinarySetupCard').then((m) => m.CloudinarySetupCard),
   { loading: TabPanelSkeleton }
 );
+const McpIntegrationCard = dynamic(
+  () => import('@/components/settings/McpIntegrationCard').then((m) => m.McpIntegrationCard),
+  { loading: TabPanelSkeleton }
+);
 
 function SettingsPageInner() {
   const { theme, setTheme, isDark } = useTheme();
@@ -520,6 +524,8 @@ function SettingsPageInner() {
               </div>
             </CardContent>
           </Card>
+
+          <McpIntegrationCard />
 
           <Card>
             <CardHeader>

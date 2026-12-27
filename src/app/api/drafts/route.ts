@@ -20,6 +20,10 @@ import {
   startBackgroundReelRenderStage,
 } from '@/lib/drafts/pipeline';
 import { critiquePostDraft, reviseDraftFromCritique } from '@/lib/agents/critic';
+import {
+  appendAffiliateDisclosure,
+  validateAffiliateDestinationUrl,
+} from '@/lib/pinterest-affiliate';
 import { Platform, PostStatus, PostContent, GroundingSource } from '@/types';
 import { Prisma } from '@prisma/client';
 import { createNotification } from '@/lib/notifications';
@@ -1219,6 +1223,60 @@ Slides Context: ${JSON.stringify(currentContent.slides?.map((s) => ({ headline: 
         post: { ...updatedPost, ideaTitle: updatedPost.idea?.title || updatedPost.title },
         content: finalContent,
         fixSummary,
+      });
+    }
+
+    if (action === 'update_pinterest_meta') {
+      const currentContent = (post.content || {}) as unknown as PostContent;
+      const rawUrl =
+        typeof body.destinationUrl === 'string' ? body.destinationUrl.trim() : '';
+      const urlCheck = validateAffiliateDestinationUrl(rawUrl);
+      if (!urlCheck.valid) {
+        return NextResponse.json({ error: urlCheck.error }, { status: 400 });
+      }
+
+      const affiliateDisclosure =
+        typeof body.affiliateDisclosure === 'boolean'
+          ? body.affiliateDisclosure
+          : Boolean(currentContent.affiliateDisclosure);
+
+      const updatedContent: PostContent = {
+        ...currentContent,
+        destinationUrl: urlCheck.normalizedUrl || undefined,
+        boardId:
+          typeof body.boardId === 'string' && body.boardId.trim()
+            ? body.boardId.trim()
+            : undefined,
+        boardName:
+          typeof body.boardName === 'string' && body.boardName.trim()
+            ? body.boardName.trim()
+            : undefined,
+        affiliateDisclosure,
+        caption: appendAffiliateDisclosure(currentContent.caption || '', affiliateDisclosure),
+      };
+
+      const newVersion = post.currentVersion + 1;
+      const updatedPost = await prisma.post.update({
+        where: { id: postId },
+        data: {
+          content: updatedContent as unknown as Prisma.InputJsonValue,
+          currentVersion: newVersion,
+          versions: {
+            create: {
+              version: newVersion,
+              content: updatedContent as unknown as Prisma.InputJsonValue,
+              feedback: 'Updated Pinterest affiliate link & board',
+            },
+          },
+        },
+        include: { versions: true, idea: true },
+      });
+
+      return NextResponse.json({
+        success: true,
+        post: { ...updatedPost, ideaTitle: updatedPost.idea?.title || updatedPost.title },
+        content: updatedContent,
+        ...(urlCheck.warning ? { warning: urlCheck.warning } : {}),
       });
     }
 

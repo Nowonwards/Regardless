@@ -263,6 +263,18 @@ export interface PostContent {
   sources?: GroundingSource[];
   sourcePrompt?: string;
   critique?: PostCritique;
+  destinationUrl?: string;
+  boardId?: string;
+  boardName?: string;
+  affiliateDisclosure?: boolean;
+}
+
+export interface PinterestBoard {
+  id: string;
+  name: string;
+  description?: string;
+  privacy?: string;
+  pinCount?: number;
 }
 
 export interface SlideBentoItem {

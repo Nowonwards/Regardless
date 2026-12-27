@@ -6,6 +6,10 @@ import { Prisma } from '@prisma/client';
 import { createNotification } from '@/lib/notifications';
 import { publishToPlatform } from '@/lib/composio';
 import { enforcePlatformFormat } from '@/lib/platform-specs';
+import {
+  appendAffiliateDisclosure,
+  validateAffiliateDestinationUrl,
+} from '@/lib/pinterest-affiliate';
 
 export async function POST(request: NextRequest) {
   try {
@@ -70,12 +74,36 @@ export async function POST(request: NextRequest) {
         ? body.altTexts.map((a: unknown) => String(a || '').slice(0, 500))
         : formattedSlides.map((s, idx) => s.headline || `Slide ${idx + 1}`);
 
+    const rawDestinationUrl =
+      typeof body.destinationUrl === 'string' ? body.destinationUrl.trim() : '';
+    const urlCheck = validateAffiliateDestinationUrl(rawDestinationUrl);
+    if (!urlCheck.valid) {
+      return NextResponse.json({ error: urlCheck.error }, { status: 400 });
+    }
+    const affiliateDisclosure =
+      targetPlatform === 'PINTEREST' ? Boolean(body.affiliateDisclosure) : false;
+    const rawCaption = String(caption || title);
+    const resolvedCaption =
+      targetPlatform === 'PINTEREST'
+        ? appendAffiliateDisclosure(rawCaption, affiliateDisclosure)
+        : rawCaption;
+
     const postContent: PostContent = {
       slides: formattedSlides,
-      caption: caption || title,
+      caption: resolvedCaption,
       hashtags: Array.isArray(hashtags) ? hashtags : [],
       altTexts: resolvedAltTexts,
       format: resolvedFormat,
+      ...(targetPlatform === 'PINTEREST' && urlCheck.normalizedUrl
+        ? { destinationUrl: urlCheck.normalizedUrl }
+        : {}),
+      ...(targetPlatform === 'PINTEREST' && typeof body.boardId === 'string' && body.boardId.trim()
+        ? { boardId: body.boardId.trim() }
+        : {}),
+      ...(targetPlatform === 'PINTEREST' && typeof body.boardName === 'string' && body.boardName.trim()
+        ? { boardName: body.boardName.trim() }
+        : {}),
+      ...(targetPlatform === 'PINTEREST' ? { affiliateDisclosure } : {}),
     };
 
     let status: PostStatus = 'APPROVED';
@@ -125,6 +153,12 @@ export async function POST(request: NextRequest) {
             mediaUrls,
             mediaType: mediaUrls.length > 1 ? 'carousel' : 'image',
             hashtags: postContent.hashtags,
+            ...(postContent.destinationUrl ? { link: postContent.destinationUrl } : {}),
+            ...(postContent.boardId ? { boardId: postContent.boardId } : {}),
+            ...(formattedSlides[0]?.headline ? { title: formattedSlides[0].headline } : {}),
+            ...(typeof postContent.affiliateDisclosure === 'boolean'
+              ? { affiliateDisclosure: postContent.affiliateDisclosure }
+              : {}),
           }
         );
 

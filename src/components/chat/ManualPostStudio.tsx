@@ -17,9 +17,12 @@ import {
   AlertCircle,
   CheckCircle2,
   Hash,
+  Link2,
+  AlertTriangle,
 } from 'lucide-react';
-import { Platform, PostFormat } from '@/types';
+import { Platform, PostFormat, PinterestBoard } from '@/types';
 import { PLATFORM_SPECS, getPlatformSpec, enforcePlatformFormat } from '@/lib/platform-specs';
+import { validateAffiliateDestinationUrl } from '@/lib/pinterest-affiliate';
 import { cn } from '@/lib/utils';
 
 interface SlideDraft {
@@ -46,6 +49,13 @@ export function ManualPostStudio() {
   const [caption, setCaption] = useState('');
   const [hashtagsText, setHashtagsText] = useState('');
   const [altText, setAltText] = useState('');
+  const [destinationUrl, setDestinationUrl] = useState('');
+  const [boardId, setBoardId] = useState('');
+  const [boardName, setBoardName] = useState('');
+  const [affiliateDisclosure, setAffiliateDisclosure] = useState(true);
+  const [pinterestBoards, setPinterestBoards] = useState<PinterestBoard[]>([]);
+  const [isLoadingBoards, setIsLoadingBoards] = useState(false);
+  const [boardsError, setBoardsError] = useState<string | null>(null);
   const [activeSlideId, setActiveSlideId] = useState<string>('slide-1');
   const [slides, setSlides] = useState<SlideDraft[]>([
     { id: 'slide-1', headline: '', body: '' },
@@ -93,6 +103,41 @@ export function ManualPostStudio() {
   const isSingleVisual = effectiveFormat === 'single-image' || effectiveFormat === 'pin';
   const isPinterest = platform === 'PINTEREST';
   const isLinkedIn = platform === 'LINKEDIN';
+  const urlValidation = validateAffiliateDestinationUrl(destinationUrl);
+
+  useEffect(() => {
+    if (platform !== 'PINTEREST') return;
+    let active = true;
+    const loadBoards = async () => {
+      setIsLoadingBoards(true);
+      setBoardsError(null);
+      try {
+        const res = await fetch('/api/platforms/pinterest/boards');
+        const data = await res.json().catch(() => ({}));
+        if (!active) return;
+        if (Array.isArray(data.boards) && data.boards.length > 0) {
+          setPinterestBoards(data.boards);
+          if (!boardId) {
+            setBoardId(data.boards[0].id);
+            setBoardName(data.boards[0].name);
+          }
+        } else if (data.error) {
+          setBoardsError(data.error);
+        } else if (data.connected === false) {
+          setBoardsError('Connect Pinterest in Settings to load your boards.');
+        }
+      } catch {
+        if (active) setBoardsError('Could not load Pinterest boards.');
+      } finally {
+        if (active) setIsLoadingBoards(false);
+      }
+    };
+    loadBoards();
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [platform]);
 
   const manualFormats: PostFormat[] = spec.allowedFormats.filter((f) => f !== 'video');
 
@@ -245,6 +290,10 @@ export function ManualPostStudio() {
         : isPinterest && altText.trim()
           ? [altText.trim().slice(0, 500)]
           : formattedSlides.map((s) => s.headline),
+      ...(isPinterest && destinationUrl.trim() ? { destinationUrl: destinationUrl.trim() } : {}),
+      ...(isPinterest && boardId ? { boardId } : {}),
+      ...(isPinterest && boardName ? { boardName } : {}),
+      ...(isPinterest ? { affiliateDisclosure } : {}),
       ...(scheduledAt ? { scheduledAt } : {}),
     };
   };
@@ -255,6 +304,10 @@ export function ManualPostStudio() {
 
     if (!title.trim()) {
       setErrorMessage(isPinterest ? 'Please enter a Pin title (max 100 chars).' : 'Please enter a post title to name your draft.');
+      return;
+    }
+    if (isPinterest && destinationUrl.trim() && !urlValidation.valid) {
+      setErrorMessage(urlValidation.error || 'Enter a valid affiliate destination URL.');
       return;
     }
     if (isTextOnly && !caption.trim()) {
@@ -681,23 +734,97 @@ export function ManualPostStudio() {
           />
 
           {isPinterest && (
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <label className="font-mono text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                  Alt Text (accessibility &amp; SEO)
-                </label>
-                <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
-                  {altText.length} / {spec.maxAltTextChars}
-                </span>
+            <div className="space-y-4 p-4 border-2 border-border bg-surface/50">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase tracking-wider text-foreground">
+                    <Link2 className="h-3.5 w-3.5" />
+                    Destination / Affiliate URL
+                  </label>
+                  <span className="font-mono text-[10px] text-muted-foreground uppercase">
+                    Clickable Pin link
+                  </span>
+                </div>
+                <input
+                  type="url"
+                  value={destinationUrl}
+                  onChange={(e) => setDestinationUrl(e.target.value)}
+                  placeholder="https://example.com/product?ref=your-affiliate-id"
+                  className="w-full h-10 px-3 border-2 border-border bg-card font-mono text-xs text-foreground placeholder:text-muted-foreground outline-none focus:border-accent"
+                />
+                {!urlValidation.valid && urlValidation.error && (
+                  <p className="text-[11px] font-mono text-destructive">{urlValidation.error}</p>
+                )}
+                {urlValidation.warning && (
+                  <p className="text-[11px] font-mono text-amber-700 dark:text-amber-400 flex items-center gap-1.5">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    <span>{urlValidation.warning}</span>
+                  </p>
+                )}
               </div>
-              <input
-                type="text"
-                value={altText}
-                maxLength={spec.maxAltTextChars}
-                onChange={(e) => setAltText(e.target.value)}
-                placeholder="Describe the Pin visual clearly for screen readers and search..."
-                className="w-full h-10 px-3 border-2 border-border bg-card font-sans text-sm text-foreground placeholder:text-muted-foreground outline-none focus:border-accent"
-              />
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+                <div className="space-y-1.5">
+                  <label className="block font-mono text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                    Target Pinterest Board
+                  </label>
+                  {pinterestBoards.length > 0 ? (
+                    <select
+                      value={boardId}
+                      onChange={(e) => {
+                        const selected = pinterestBoards.find((b) => b.id === e.target.value);
+                        setBoardId(e.target.value);
+                        setBoardName(selected?.name || '');
+                      }}
+                      className="w-full h-10 px-3 border-2 border-border bg-card font-mono text-xs text-foreground outline-none focus:border-accent"
+                    >
+                      {pinterestBoards.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <div className="h-10 px-3 border-2 border-dashed border-border bg-card flex items-center text-[11px] font-mono text-muted-foreground truncate">
+                      {isLoadingBoards ? 'Loading boards...' : boardsError || 'Default first board'}
+                    </div>
+                  )}
+                </div>
+
+                <label className="flex items-start gap-2.5 p-2.5 border-2 border-border bg-card cursor-pointer select-none sm:mt-6">
+                  <input
+                    type="checkbox"
+                    checked={affiliateDisclosure}
+                    onChange={(e) => setAffiliateDisclosure(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 accent-primary shrink-0"
+                  />
+                  <span className="text-[11px] leading-snug text-foreground">
+                    <strong className="font-mono uppercase text-[10px] block">
+                      Add FTC Affiliate Disclosure
+                    </strong>
+                    Appends &quot;#affiliate&quot; note automatically on publish.
+                  </span>
+                </label>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="font-mono text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                    Alt Text (accessibility &amp; SEO)
+                  </label>
+                  <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                    {altText.length} / {spec.maxAltTextChars}
+                  </span>
+                </div>
+                <input
+                  type="text"
+                  value={altText}
+                  maxLength={spec.maxAltTextChars}
+                  onChange={(e) => setAltText(e.target.value)}
+                  placeholder="Describe the Pin visual clearly for screen readers and search..."
+                  className="w-full h-10 px-3 border-2 border-border bg-card font-sans text-sm text-foreground placeholder:text-muted-foreground outline-none focus:border-accent"
+                />
+              </div>
             </div>
           )}
 

@@ -8,6 +8,7 @@ import {
   FileText,
   Image as ImageIcon,
   Loader2,
+  ExternalLink,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -19,6 +20,9 @@ interface PinterestPreviewCardProps {
   imageLoading: Record<string, boolean>;
   onImageLoad: (slideId: string) => void;
   onImageError: (slideId: string) => void;
+  destinationUrl?: string;
+  boardName?: string;
+  affiliateDisclosure?: boolean;
 }
 
 export function PinterestPreviewCard({
@@ -27,36 +31,78 @@ export function PinterestPreviewCard({
   imageLoading,
   onImageLoad,
   onImageError,
+  destinationUrl,
+  boardName,
+  affiliateDisclosure,
 }: PinterestPreviewCardProps) {
   const firstSlide = slides[0];
-  return (
-    <div className="relative max-w-xs mx-auto bg-card rounded-none border border-border shadow-[4px_4px_0_0_var(--border)] overflow-hidden">
-      {imageLoading[firstSlide?.id || ''] ? (
-        <div className="aspect-[2/3] flex items-center justify-center bg-muted">
-          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-        </div>
-      ) : firstSlide?.imageUrl ? (
-        <div className="relative w-full aspect-[2/3]">
-          <Image
-            src={firstSlide.imageUrl}
-            alt={altTexts[0] || 'Pinterest Pin'}
-            fill
-            className="object-cover"
-            onLoad={() => onImageLoad(firstSlide.id)}
-            onError={() => onImageError(firstSlide.id)}
-          />
-        </div>
-      ) : (
-        <div className="aspect-[2/3] flex items-center justify-center bg-muted text-muted-foreground">
-          <ImageIcon className="h-12 w-12" />
-          <p>No image generated</p>
-        </div>
-      )}
+  let hostname = '';
+  if (destinationUrl) {
+    try {
+      hostname = new URL(destinationUrl).hostname.replace(/^www\./, '');
+    } catch {
+      hostname = destinationUrl;
+    }
+  }
 
-      {(firstSlide?.headline || firstSlide?.text) && (
-        <div className="absolute bottom-0 left-0 right-0 p-4 bg-gradient-to-t from-black/70 to-transparent text-white">
-          {firstSlide.headline && <h3 className="font-bold text-lg mb-1">{firstSlide.headline}</h3>}
-          {firstSlide.text && <p className="text-sm opacity-90">{firstSlide.text}</p>}
+  return (
+    <div className="max-w-xs mx-auto bg-card rounded-none border-2 border-border shadow-[4px_4px_0_0_var(--border)] overflow-hidden">
+      <div className="relative">
+        {imageLoading[firstSlide?.id || ''] ? (
+          <div className="aspect-[2/3] flex items-center justify-center bg-muted">
+            <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+          </div>
+        ) : firstSlide?.imageUrl ? (
+          <div className="relative w-full aspect-[2/3]">
+            <Image
+              src={firstSlide.imageUrl}
+              alt={altTexts[0] || 'Pinterest Pin'}
+              fill
+              className="object-cover"
+              onLoad={() => onImageLoad(firstSlide.id)}
+              onError={() => onImageError(firstSlide.id)}
+            />
+          </div>
+        ) : (
+          <div className="aspect-[2/3] flex flex-col items-center justify-center gap-2 bg-muted text-muted-foreground">
+            <ImageIcon className="h-10 w-10" />
+            <p className="text-xs font-mono">No image generated</p>
+          </div>
+        )}
+
+        {(firstSlide?.headline || firstSlide?.text) && (
+          <div className="absolute bottom-0 left-0 right-0 p-4 bg-gradient-to-t from-black/75 to-transparent text-white">
+            {firstSlide.headline && <h3 className="font-bold text-base mb-1 leading-snug">{firstSlide.headline}</h3>}
+            {firstSlide.text && <p className="text-xs opacity-90 line-clamp-2">{firstSlide.text}</p>}
+          </div>
+        )}
+      </div>
+
+      {(destinationUrl || boardName || affiliateDisclosure) && (
+        <div className="p-2.5 border-t border-border bg-surface/60 flex flex-wrap items-center justify-between gap-1.5 text-[10px] font-mono">
+          <div className="flex items-center gap-1.5 min-w-0">
+            {boardName && (
+              <span className="px-1.5 py-0.5 border border-border bg-card text-foreground truncate max-w-[130px]">
+                {boardName}
+              </span>
+            )}
+            {affiliateDisclosure && (
+              <span className="px-1.5 py-0.5 border border-amber-600/40 bg-amber-500/10 text-amber-700 dark:text-amber-400">
+                #affiliate
+              </span>
+            )}
+          </div>
+          {destinationUrl && (
+            <a
+              href={destinationUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-primary hover:underline truncate max-w-[150px]"
+            >
+              <span className="truncate">{hostname}</span>
+              <ExternalLink className="h-3 w-3 shrink-0" />
+            </a>
+          )}
         </div>
       )}
     </div>

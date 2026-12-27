@@ -26,6 +26,7 @@ import {
   AlertTriangle,
   ShieldAlert,
   ArrowRight,
+  Link2,
 } from 'lucide-react';
 import Image from 'next/image';
 import { Button } from '@/components/ui/button';
@@ -34,9 +35,10 @@ import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
-import { Platform, PostContent, PostStatus } from '@/types';
+import { Platform, PostContent, PostStatus, PinterestBoard } from '@/types';
 import { CreativeDirection, parseCreativeDirection } from '@/lib/creative-direction';
 import { getPlatformSpec } from '@/lib/platform-specs';
+import { validateAffiliateDestinationUrl } from '@/lib/pinterest-affiliate';
 import { ScheduleModal } from './ScheduleModal';
 import { CreativeDirectionPanel } from './preview/CreativeDirectionPanel';
 import { InstagramPreviewCard } from './preview/InstagramPreviewCard';
@@ -135,6 +137,13 @@ export function DraftPreview({
   const [activeTab, setActiveTab] = useState('preview');
   const [isCheckingFacts, setIsCheckingFacts] = useState(false);
   const [isApplyingCritique, setIsApplyingCritique] = useState(false);
+  const [pinDestinationUrl, setPinDestinationUrl] = useState(post.content?.destinationUrl || '');
+  const [pinBoardId, setPinBoardId] = useState(post.content?.boardId || '');
+  const [pinBoardName, setPinBoardName] = useState(post.content?.boardName || '');
+  const [pinDisclosure, setPinDisclosure] = useState(Boolean(post.content?.affiliateDisclosure));
+  const [pinBoards, setPinBoards] = useState<PinterestBoard[]>([]);
+  const [isSavingPinMeta, setIsSavingPinMeta] = useState(false);
+  const [pinMetaSavedMsg, setPinMetaSavedMsg] = useState<string | null>(null);
 
   const { slides = [], caption = '', hashtags = [], format, altTexts = [] } = post.content;
   const platformSpec = getPlatformSpec(post.platform);
@@ -155,7 +164,27 @@ export function DraftPreview({
   useEffect(() => {
     setPost(initialPost);
     setDirection(parseCreativeDirection(initialPost.content?.creativeDirection));
+    setPinDestinationUrl(initialPost.content?.destinationUrl || '');
+    setPinBoardId(initialPost.content?.boardId || '');
+    setPinBoardName(initialPost.content?.boardName || '');
+    setPinDisclosure(Boolean(initialPost.content?.affiliateDisclosure));
   }, [initialPost]);
+
+  useEffect(() => {
+    if (post.platform !== 'PINTEREST') return;
+    let active = true;
+    fetch('/api/platforms/pinterest/boards')
+      .then((res) => res.json())
+      .then((data) => {
+        if (active && Array.isArray(data?.boards)) {
+          setPinBoards(data.boards);
+        }
+      })
+      .catch(() => null);
+    return () => {
+      active = false;
+    };
+  }, [post.platform]);
 
   useEffect(() => {
     if (reelStatus !== 'queued' && reelStatus !== 'rendering') return;
@@ -425,6 +454,38 @@ export function DraftPreview({
     }
   };
 
+  const pinUrlCheck = validateAffiliateDestinationUrl(pinDestinationUrl);
+
+  const handleSavePinterestMeta = async () => {
+    if (!pinUrlCheck.valid || isSavingPinMeta) return;
+    setIsSavingPinMeta(true);
+    setPinMetaSavedMsg(null);
+    try {
+      const res = await fetch('/api/drafts', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          postId: post.id,
+          action: 'update_pinterest_meta',
+          destinationUrl: pinDestinationUrl.trim(),
+          boardId: pinBoardId,
+          boardName: pinBoardName,
+          affiliateDisclosure: pinDisclosure,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.post) {
+        setPost(data.post);
+        setPinMetaSavedMsg('Saved');
+        setTimeout(() => setPinMetaSavedMsg(null), 2000);
+      }
+    } catch (err) {
+      console.error('Failed to save Pinterest metadata:', err);
+    } finally {
+      setIsSavingPinMeta(false);
+    }
+  };
+
   const renderActionButtons = () => (
     <div className="flex flex-wrap items-center gap-2 shrink-0">
       {post.status === 'DRAFTED' || post.status === 'IN_REVISION' ? (
@@ -627,6 +688,9 @@ export function DraftPreview({
           imageLoading={imageLoading}
           onImageLoad={handleImageLoad}
           onImageError={handleImageError}
+          destinationUrl={pinDestinationUrl || post.content?.destinationUrl}
+          boardName={pinBoardName || post.content?.boardName}
+          affiliateDisclosure={pinDisclosure}
         />
       );
     }
@@ -1139,6 +1203,83 @@ export function DraftPreview({
                     isVideo={isVideo}
                     onSaveAndRender={handleSaveDirectionAndRender}
                   />
+                )}
+
+                {/* Pinterest Affiliate Link & Board Inspector */}
+                {post.platform === 'PINTEREST' && (
+                  <div className="border-2 border-border bg-card p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                        <Link2 className="h-3.5 w-3.5" />
+                        Affiliate Link &amp; Board
+                      </span>
+                      {pinMetaSavedMsg && (
+                        <span className="font-mono text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+                          {pinMetaSavedMsg}
+                        </span>
+                      )}
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-mono uppercase text-muted-foreground">
+                        Destination URL
+                      </label>
+                      <input
+                        type="url"
+                        value={pinDestinationUrl}
+                        onChange={(e) => setPinDestinationUrl(e.target.value)}
+                        placeholder="https://example.com/product?ref=..."
+                        className="w-full h-9 px-2.5 border border-border bg-background font-mono text-xs"
+                      />
+                      {!pinUrlCheck.valid && pinUrlCheck.error && (
+                        <p className="text-[10px] font-mono text-destructive">{pinUrlCheck.error}</p>
+                      )}
+                      {pinUrlCheck.warning && (
+                        <p className="text-[10px] font-mono text-amber-700 dark:text-amber-400">
+                          {pinUrlCheck.warning}
+                        </p>
+                      )}
+                    </div>
+                    {pinBoards.length > 0 && (
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-mono uppercase text-muted-foreground">
+                          Board
+                        </label>
+                        <select
+                          value={pinBoardId}
+                          onChange={(e) => {
+                            const selected = pinBoards.find((b) => b.id === e.target.value);
+                            setPinBoardId(e.target.value);
+                            setPinBoardName(selected?.name || '');
+                          }}
+                          className="w-full h-9 px-2 border border-border bg-background font-mono text-xs"
+                        >
+                          <option value="">Default first board</option>
+                          {pinBoards.map((b) => (
+                            <option key={b.id} value={b.id}>
+                              {b.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                    <label className="flex items-center gap-2 text-xs text-foreground cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={pinDisclosure}
+                        onChange={(e) => setPinDisclosure(e.target.checked)}
+                        className="h-3.5 w-3.5 accent-primary"
+                      />
+                      <span>Include FTC affiliate disclosure (#affiliate)</span>
+                    </label>
+                    <Button
+                      size="sm"
+                      onClick={handleSavePinterestMeta}
+                      disabled={isSavingPinMeta || !pinUrlCheck.valid}
+                      className="w-full h-8 text-xs rounded-none border-2"
+                    >
+                      {isSavingPinMeta ? 'Saving...' : 'Save Pin Link & Board'}
+                    </Button>
+                  </div>
                 )}
 
                 {/* Caption Snapshot Card */}
