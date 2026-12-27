@@ -339,7 +339,7 @@ export function CloudinarySetupCard({
           className={cn(
             'inline-flex items-center gap-1.5 font-mono text-xs font-bold uppercase px-2.5 py-1 border-2 border-border',
             status?.connected
-              ? 'bg-[#dcfce7] text-[#166534] dark:bg-[#14532d] dark:text-[#bbf7d0]'
+              ? 'border-[var(--ok)] text-[var(--ok)] bg-background'
               : 'bg-muted text-muted-foreground'
           )}
         >
@@ -375,7 +375,7 @@ export function CloudinarySetupCard({
             <Cloud className="h-3.5 w-3.5" />
             <span>Cloudinary</span>
             {cloudinaryConnected && (
-              <span className="h-2 w-2 rounded-full bg-[#16a34a]" aria-label="Connected" />
+              <span className="h-2 w-2 rounded-none bg-[var(--ok)]" aria-label="Connected" />
             )}
           </button>
 
@@ -397,7 +397,7 @@ export function CloudinarySetupCard({
             <HardDrive className="h-3.5 w-3.5" />
             <span>Google Drive</span>
             {driveConnected && (
-              <span className="h-2 w-2 rounded-full bg-[#16a34a]" aria-label="Connected" />
+              <span className="h-2 w-2 rounded-none bg-[var(--ok)]" aria-label="Connected" />
             )}
           </button>
         </div>
@@ -446,7 +446,7 @@ export function CloudinarySetupCard({
               checked={fallbackEnabled}
               disabled={updatingRouting}
               onChange={(e) => handleRoutingUpdate({ fallbackEnabled: e.target.checked })}
-              className="h-4 w-4 accent-[#1F3DFF] rounded-none border-2 border-border"
+              className="h-4 w-4 accent-primary rounded-none border-2 border-border"
             />
             <ShieldCheck className="h-3.5 w-3.5 text-primary shrink-0" />
             <span>Auto-fallback to secondary storage when primary is full or fails</span>

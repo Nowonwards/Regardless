@@ -1,19 +1,24 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { Plus } from 'lucide-react';
 import { CalendarView } from '@/components/calendar/CalendarView';
+import { PageHeader } from '@/components/layout/PageHeader';
+import { Button } from '@/components/ui/button';
 import { Platform, PostWithRelations } from '@/types';
 import { useRouter } from 'next/navigation';
 
 export default function CalendarPage() {
   const router = useRouter();
   const [posts, setPosts] = useState<PostWithRelations[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
     fetchCalendarPosts();
   }, []);
 
   const fetchCalendarPosts = async () => {
+    setIsLoading(true);
     try {
       const now = new Date();
       const start = new Date(now);
@@ -30,6 +35,8 @@ export default function CalendarPage() {
       }
     } catch (error) {
       console.error('Failed to fetch calendar posts:', error);
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -46,20 +53,36 @@ export default function CalendarPage() {
   };
 
   return (
-    <div className="h-full min-h-0 flex flex-col gap-2.5 overflow-hidden">
-      <div className="flex items-center justify-between shrink-0">
-        <div>
-          <h1 className="text-3xl font-extrabold tracking-tight">Calendar</h1>
-          <p className="text-sm text-muted-foreground">View and manage your scheduled posts</p>
-        </div>
-      </div>
+    <div className="h-full min-h-0 flex flex-col gap-3 overflow-hidden">
+      <PageHeader
+        title="Calendar"
+        description="View and manage your scheduled posts"
+        actions={
+          <Button size="sm" onClick={() => handleCreatePost(new Date())}>
+            <Plus className="h-4 w-4 mr-1.5" />
+            New Post
+          </Button>
+        }
+      />
 
       <div className="flex-1 min-h-0 flex flex-col">
-        <CalendarView
-          posts={posts}
-          onPostClick={handlePostClick}
-          onCreatePost={handleCreatePost}
-        />
+        {isLoading ? (
+          <div
+            className="flex-1 grid grid-cols-7 gap-2 border-2 border-border bg-card p-3 animate-pulse"
+            aria-busy="true"
+            aria-label="Loading calendar"
+          >
+            {[1, 2, 3, 4, 5, 6, 7].map((day) => (
+              <div key={day} className="border border-border bg-muted/60 h-full min-h-[200px]" />
+            ))}
+          </div>
+        ) : (
+          <CalendarView
+            posts={posts}
+            onPostClick={handlePostClick}
+            onCreatePost={handleCreatePost}
+          />
+        )}
       </div>
     </div>
   );

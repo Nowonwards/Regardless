@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import {
   Calendar,
   Clock,
@@ -96,6 +96,17 @@ export function HistoryView({
   const [activeSlide, setActiveSlide] = useState(0);
   const [copied, setCopied] = useState(false);
 
+  useEffect(() => {
+    if (!selectedPost) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelectedPost(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [selectedPost]);
+
   const searchQuery = controlledSearch !== undefined ? controlledSearch : internalSearch;
   const platformFilter =
     controlledPlatform !== undefined ? controlledPlatform : internalPlatform;
@@ -137,10 +148,10 @@ export function HistoryView({
   return (
     <div className="h-full flex flex-col space-y-4">
       {/* Search and Filters Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 border border-border rounded-none bg-card">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 border-2 border-border rounded-none bg-card">
         <div className="flex items-center gap-3">
           <h2 className="font-display text-xl font-bold">Published Posts</h2>
-          <Badge variant="outline" className="text-xs font-mono border">
+          <Badge variant="outline" className="text-xs font-mono border tabular-nums">
             {pagination ? pagination.total : posts.length} total
           </Badge>
         </div>
@@ -178,6 +189,7 @@ export function HistoryView({
             <Button
               variant={viewMode === 'grid' ? 'default' : 'ghost'}
               size="sm"
+              aria-pressed={viewMode === 'grid'}
               className={cn(
                 'h-8 px-2.5 rounded-none font-mono text-xs font-semibold',
                 viewMode === 'grid' ? 'bg-primary text-primary-foreground border border-border' : 'text-muted-foreground'
@@ -190,6 +202,7 @@ export function HistoryView({
             <Button
               variant={viewMode === 'list' ? 'default' : 'ghost'}
               size="sm"
+              aria-pressed={viewMode === 'list'}
               className={cn(
                 'h-8 px-2.5 rounded-none font-mono text-xs font-semibold',
                 viewMode === 'list' ? 'bg-primary text-primary-foreground border border-border' : 'text-muted-foreground'
@@ -205,8 +218,20 @@ export function HistoryView({
 
       {/* Posts Content */}
       <div className="flex-1 overflow-auto">
-        {filteredPosts.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-16 text-center text-muted-foreground border border-border rounded-none bg-card">
+        {isLoading && filteredPosts.length === 0 ? (
+          <div className="space-y-3 animate-pulse" aria-busy="true" aria-label="Loading published posts">
+            {[1, 2, 3].map((idx) => (
+              <div key={idx} className="h-20 border-2 border-border bg-card p-4 flex items-center justify-between gap-4">
+                <div className="space-y-2 flex-1">
+                  <div className="h-4 w-48 bg-muted" />
+                  <div className="h-3 w-80 max-w-full bg-muted/70" />
+                </div>
+                <div className="h-6 w-20 bg-muted shrink-0" />
+              </div>
+            ))}
+          </div>
+        ) : filteredPosts.length === 0 ? (
+          <div className="flex flex-col items-center justify-center py-16 text-center text-muted-foreground border-2 border-border rounded-none bg-card">
             <Calendar className="h-10 w-10 mb-3 text-muted-foreground" />
             <h3 className="font-display text-lg font-bold mb-1 text-foreground">No published posts found</h3>
             <p className="text-xs font-mono max-w-sm">
@@ -339,7 +364,10 @@ export function HistoryView({
           onClick={() => setSelectedPost(null)}
         >
           <div
-            className="w-full max-w-2xl max-h-[90vh] bg-background border border-border rounded-none shadow-[4px_4px_0_0_#0B0B0C] overflow-hidden flex flex-col"
+            role="dialog"
+            aria-modal="true"
+            aria-label={selectedPost.title}
+            className="w-full max-w-2xl max-h-[90vh] bg-background border-2 border-border rounded-none shadow-[6px_6px_0_0_var(--border)] overflow-hidden flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Modal Header */}

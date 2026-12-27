@@ -291,7 +291,7 @@ export function ManualPostStudio() {
       {/* Editor on the Left */}
       <div className="flex-1 w-full space-y-8 min-w-0">
         {errorMessage && (
-          <div className="p-3 bg-destructive text-white border-2 border-border font-sans text-xs flex items-center gap-2">
+          <div className="p-3 bg-destructive text-destructive-foreground border-2 border-border font-sans text-xs flex items-center gap-2">
             <AlertCircle className="h-4 w-4 shrink-0" />
             <span>{errorMessage}</span>
           </div>
@@ -327,7 +327,7 @@ export function ManualPostStudio() {
                   className={cn(
                     'relative border-2 text-left p-4 flex flex-col justify-between min-h-[120px] transition-all bg-card cursor-pointer select-none',
                     isSelected
-                      ? 'border-primary shadow-[5px_5px_0_0_#FF4B1F] -translate-x-[2px] -translate-y-[2px]'
+                      ? 'border-primary shadow-[5px_5px_0_0_var(--primary)] -translate-x-[2px] -translate-y-[2px]'
                       : 'border-border hover:shadow-[3px_3px_0_0_var(--border)]'
                   )}
                 >
@@ -417,7 +417,7 @@ export function ManualPostStudio() {
                   className={cn(
                     'border-2 transition-all bg-card',
                     isExpanded
-                      ? 'border-[#1F3DFF] shadow-[5px_5px_0_0_#1F3DFF]'
+                      ? 'border-accent shadow-[5px_5px_0_0_var(--accent)]'
                       : 'border-border'
                   )}
                 >
@@ -510,7 +510,7 @@ export function ManualPostStudio() {
                               <button
                                 type="button"
                                 onClick={() => updateSlide(slide.id, 'imageUrl', '')}
-                                className="border border-white bg-destructive text-white font-mono text-[10px] px-2 py-1"
+                                className="border border-white bg-destructive text-destructive-foreground font-mono text-[10px] px-2 py-1"
                               >
                                 Remove
                               </button>

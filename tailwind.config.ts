@@ -50,6 +50,13 @@ const config: Config = {
           DEFAULT: 'var(--card)',
           foreground: 'var(--card-foreground)',
         },
+        sidebar: {
+          DEFAULT: 'var(--sidebar)',
+          surface: 'var(--sidebar-surface)',
+          foreground: 'var(--sidebar-foreground)',
+          muted: 'var(--sidebar-muted)',
+          border: 'var(--sidebar-border)',
+        },
         approved: 'var(--accent)',
         posted: 'var(--foreground)',
         status: {

@@ -618,7 +618,7 @@ export function DraftPreview({
                       size="sm"
                       variant="outline"
                       onClick={() => setShowScheduleModal(true)}
-                      className="h-7 text-xs font-mono font-bold bg-black text-white border-black hover:bg-black/90"
+                      className="h-7 text-xs font-mono font-bold bg-background text-foreground border-border hover:bg-muted shadow-none"
                     >
                       Change Time
                     </Button>
@@ -626,7 +626,7 @@ export function DraftPreview({
                       size="sm"
                       variant="ghost"
                       onClick={handleUnscheduleClick}
-                      className="h-7 text-xs font-mono font-semibold text-black hover:bg-black/10"
+                      className="h-7 text-xs font-mono font-semibold text-primary-foreground hover:bg-primary-foreground/15 hover:border-transparent"
                     >
                       Cancel
                     </Button>

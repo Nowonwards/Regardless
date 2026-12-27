@@ -1026,7 +1026,7 @@ export function ChatInterface({
                       className={cn(
                         'p-4 text-sm leading-relaxed border-2 border-border rounded-none',
                         isUser
-                          ? 'bg-[#0B0B0C] text-[#F4F1EA] max-w-[78%]'
+                          ? 'bg-sidebar text-sidebar-foreground max-w-[78%]'
                           : 'bg-card text-foreground w-full'
                       )}
                     >
@@ -1159,9 +1159,9 @@ export function ChatInterface({
                                     'group block p-3.5 border-2 transition-all select-none',
                                     isUsed ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
                                     isSelected
-                                      ? 'border-[#1F3DFF] shadow-[4px_4px_0_0_#1F3DFF] bg-card'
-                                      : 'border-border bg-card hover:border-[#1F3DFF]/60',
-                                    'focus:outline-none focus-visible:outline-2 focus-visible:outline-[#1F3DFF] focus-visible:outline-offset-2 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-[#1F3DFF] has-[:focus-visible]:outline-offset-2'
+                                      ? 'border-accent shadow-[4px_4px_0_0_var(--accent)] bg-card'
+                                      : 'border-border bg-card hover:border-accent/60',
+                                    'focus:outline-none focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent has-[:focus-visible]:outline-offset-2'
                                   )}
                                 >
                                   <div className="flex items-start gap-3">
@@ -1174,7 +1174,7 @@ export function ChatInterface({
                                         tabIndex={-1}
                                         aria-hidden="true"
                                         onChange={() => toggleIdeaSelection(idea.id)}
-                                        className="h-5 w-5 rounded-none border-2 border-border accent-[#1F3DFF] cursor-pointer shrink-0 focus:outline-none"
+                                        className="h-5 w-5 rounded-none border-2 border-border accent-accent cursor-pointer shrink-0 focus:outline-none"
                                       />
                                     </div>
                                     <div className="flex-1 min-w-0">
@@ -1423,7 +1423,7 @@ export function ChatInterface({
                   className={cn(
                     'font-sans font-bold text-xs px-4 py-2 inline-flex items-center gap-1.5 shrink-0 transition-transform focus-visible:outline-2 focus-visible:outline-[var(--acc)] focus-visible:outline-offset-2 rounded-none',
                     inputMessage.trim()
-                      ? 'bg-primary text-[#0B0B0C] border-2 border-[var(--bd)] shadow-[3px_3px_0_0_var(--bd)] hover:translate-x-[1px] hover:translate-y-[1px] active:translate-x-[2px] active:translate-y-[2px] cursor-pointer'
+                      ? 'bg-primary text-primary-foreground border-2 border-[var(--bd)] shadow-[3px_3px_0_0_var(--bd)] hover:translate-x-[1px] hover:translate-y-[1px] active:translate-x-[2px] active:translate-y-[2px] motion-reduce:transform-none cursor-pointer'
                       : 'bg-[var(--mut)] text-[var(--dim)] border-2 border-[var(--dim)] shadow-none cursor-not-allowed'
                   )}
                   aria-label="Send message"
@@ -1548,7 +1548,7 @@ export function ChatInterface({
                 <button
                   type="button"
                   onClick={onCreateNewChat}
-                  className="bg-primary text-[#0B0B0C] border-2 border-[var(--bd)] shadow-[3px_3px_0_0_var(--bd)] font-sans font-bold text-[13px] px-2.5 py-1 inline-flex items-center gap-1.5 transition-transform hover:translate-x-[1px] hover:translate-y-[1px] active:translate-x-[2px] active:translate-y-[2px] cursor-pointer"
+                  className="bg-primary text-primary-foreground border-2 border-[var(--bd)] shadow-[3px_3px_0_0_var(--bd)] font-sans font-bold text-[13px] px-2.5 py-1 inline-flex items-center gap-1.5 transition-transform hover:translate-x-[1px] hover:translate-y-[1px] active:translate-x-[2px] active:translate-y-[2px] motion-reduce:transform-none cursor-pointer"
                 >
                   <Plus className="h-[14px] w-[14px]" />
                   <span>New chat</span>

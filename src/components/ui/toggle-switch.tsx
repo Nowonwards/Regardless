@@ -20,7 +20,7 @@ export const Toggle = React.forwardRef<
       defaultChecked={defaultChecked}
       className={cn(
         'group relative inline-flex h-[28px] w-[58px] min-w-[58px] shrink-0 cursor-pointer items-center rounded-none border-2 border-[var(--bd)] p-0 transition-colors select-none',
-        'bg-card data-[state=checked]:bg-[#1F3DFF]',
+        'bg-card data-[state=checked]:bg-accent',
         'focus-visible:outline-2 focus-visible:outline-primary focus-visible:outline-offset-[3px] focus-visible:outline-solid',
         'disabled:cursor-not-allowed disabled:opacity-50',
         className
@@ -30,7 +30,7 @@ export const Toggle = React.forwardRef<
       {/* ON Label (shown on left when checked) */}
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute left-2 text-[10px] font-mono font-bold leading-none text-white opacity-0 transition-opacity duration-100 group-data-[state=checked]:opacity-100 select-none"
+        className="pointer-events-none absolute left-2 text-[10px] font-mono font-bold leading-none text-accent-foreground opacity-0 transition-opacity duration-100 group-data-[state=checked]:opacity-100 select-none"
       >
         ON
       </span>

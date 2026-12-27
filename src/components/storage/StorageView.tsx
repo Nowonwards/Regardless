@@ -21,6 +21,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { PaginationBar, PaginationMetadata } from '@/components/ui/pagination-bar';
+import { PageHeader } from '@/components/layout/PageHeader';
 import { CloudinarySetupCard, CloudinaryStatusInfo } from './CloudinarySetupCard';
 import { cn } from '@/lib/utils';
 
@@ -336,49 +337,46 @@ export function StorageView({ openSetupInitially = false }: { openSetupInitially
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-extrabold tracking-tight">Storage</h1>
-          <p className="text-sm text-muted-foreground">
-            Browse generated slides, images, posters, and reels stored across Cloudinary &amp; Google Drive.
-          </p>
-        </div>
+      <PageHeader
+        title="Storage"
+        description="Browse generated slides, images, posters, and reels stored across Cloudinary & Google Drive."
+        actions={
+          <>
+            {storage?.connected && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={syncing}
+                onClick={handleSyncSlides}
+                className="rounded-none border-2 border-border font-mono text-xs font-bold shadow-[3px_3px_0_0_var(--border)]"
+              >
+                {syncing ? (
+                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-4 w-4 mr-2" />
+                )}
+                {syncing ? 'Syncing slides...' : 'Sync pending slides'}
+              </Button>
+            )}
 
-        <div className="flex flex-wrap items-center gap-2 self-start">
-          {storage?.connected && (
             <Button
               type="button"
-              variant="outline"
-              disabled={syncing}
-              onClick={handleSyncSlides}
+              variant={showSetup ? 'default' : 'outline'}
+              onClick={() => setShowSetup((prev) => !prev)}
               className="rounded-none border-2 border-border font-mono text-xs font-bold shadow-[3px_3px_0_0_var(--border)]"
             >
-              {syncing ? (
-                <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-              ) : (
-                <RefreshCw className="h-4 w-4 mr-2" />
-              )}
-              {syncing ? 'Syncing slides...' : 'Sync pending slides'}
+              <Settings2 className="h-4 w-4 mr-2" />
+              {storage?.cloudinary?.connected && storage?.googleDrive?.connected
+                ? 'Cloudinary + Google Drive'
+                : storage?.googleDrive?.connected && !storage?.cloudinary?.connected
+                ? `Google Drive (${storage.googleDrive.folderName})`
+                : storage?.connected
+                ? `Cloudinary (${storage.cloudName})`
+                : 'Configure Storage'}
             </Button>
-          )}
-
-          <Button
-            type="button"
-            variant={showSetup ? 'default' : 'outline'}
-            onClick={() => setShowSetup((prev) => !prev)}
-            className="rounded-none border-2 border-border font-mono text-xs font-bold shadow-[3px_3px_0_0_var(--border)]"
-          >
-            <Settings2 className="h-4 w-4 mr-2" />
-            {storage?.cloudinary?.connected && storage?.googleDrive?.connected
-              ? 'Cloudinary + Google Drive'
-              : storage?.googleDrive?.connected && !storage?.cloudinary?.connected
-              ? `Google Drive (${storage.googleDrive.folderName})`
-              : storage?.connected
-              ? `Cloudinary (${storage.cloudName})`
-              : 'Configure Storage'}
-          </Button>
-        </div>
-      </div>
+          </>
+        }
+      />
 
       {syncMessage && (
         <div className="border-2 border-border bg-card px-4 py-2.5 font-mono text-xs text-foreground">
@@ -413,7 +411,7 @@ export function StorageView({ openSetupInitially = false }: { openSetupInitially
                 <p className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
                   {stat.label}
                 </p>
-                <p className="font-sans text-2xl font-extrabold text-foreground mt-0.5">
+                <p className="font-sans text-2xl font-extrabold tabular-nums text-foreground mt-0.5">
                   {stat.value}
                 </p>
               </div>
@@ -438,6 +436,7 @@ export function StorageView({ openSetupInitially = false }: { openSetupInitially
               key={tab.id}
               type="button"
               size="sm"
+              aria-pressed={kind === tab.id}
               variant={kind === tab.id ? 'default' : 'outline'}
               onClick={() => {
                 setKind(tab.id);
@@ -445,7 +444,7 @@ export function StorageView({ openSetupInitially = false }: { openSetupInitially
               }}
               className={cn(
                 'h-8 px-3 rounded-none border border-border font-mono text-xs font-bold',
-                kind === tab.id ? 'bg-foreground text-background' : 'bg-background text-foreground'
+                kind === tab.id ? 'bg-primary text-primary-foreground' : 'bg-background text-foreground'
               )}
             >
               {tab.label}
@@ -466,12 +465,16 @@ export function StorageView({ openSetupInitially = false }: { openSetupInitially
                 key={opt.id}
                 type="button"
                 size="sm"
+                aria-pressed={providerFilter === opt.id}
                 variant={providerFilter === opt.id ? 'default' : 'ghost'}
                 onClick={() => {
                   setProviderFilter(opt.id);
                   setPage(1);
                 }}
-                className="h-7 px-2.5 rounded-none font-mono text-xs font-bold"
+                className={cn(
+                  'h-7 px-2.5 rounded-none font-mono text-xs font-bold',
+                  providerFilter === opt.id && 'bg-primary text-primary-foreground'
+                )}
               >
                 {opt.label}
               </Button>
@@ -492,18 +495,26 @@ export function StorageView({ openSetupInitially = false }: { openSetupInitially
             <Button
               type="button"
               size="sm"
+              aria-pressed={grouping === 'by_post'}
               variant={grouping === 'by_post' ? 'default' : 'ghost'}
               onClick={() => setGrouping('by_post')}
-              className="h-7 px-2.5 rounded-none font-mono text-xs font-bold"
+              className={cn(
+                'h-7 px-2.5 rounded-none font-mono text-xs font-bold',
+                grouping === 'by_post' && 'bg-primary text-primary-foreground'
+              )}
             >
               By Post
             </Button>
             <Button
               type="button"
               size="sm"
+              aria-pressed={grouping === 'all_media'}
               variant={grouping === 'all_media' ? 'default' : 'ghost'}
               onClick={() => setGrouping('all_media')}
-              className="h-7 px-2.5 rounded-none font-mono text-xs font-bold"
+              className={cn(
+                'h-7 px-2.5 rounded-none font-mono text-xs font-bold',
+                grouping === 'all_media' && 'bg-primary text-primary-foreground'
+              )}
             >
               Gallery
             </Button>
@@ -513,9 +524,20 @@ export function StorageView({ openSetupInitially = false }: { openSetupInitially
 
       {/* Assets Area */}
       {loading ? (
-        <div className="flex items-center justify-center py-16 border-2 border-border bg-card font-mono text-xs text-muted-foreground gap-2">
-          <Loader2 className="h-4 w-4 animate-spin text-foreground" />
-          <span>Loading stored media...</span>
+        <div
+          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 animate-pulse"
+          aria-busy="true"
+          aria-label="Loading stored media"
+        >
+          {[1, 2, 3, 4].map((idx) => (
+            <div key={idx} className="border-2 border-border bg-card overflow-hidden">
+              <div className="aspect-[4/5] bg-muted border-b-2 border-border" />
+              <div className="p-3 space-y-2">
+                <div className="h-4 w-3/4 bg-muted" />
+                <div className="h-3 w-1/2 bg-muted/70" />
+              </div>
+            </div>
+          ))}
         </div>
       ) : assets.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-16 border-2 border-border bg-card text-center px-4">

@@ -5,6 +5,7 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import { HistoryView } from '@/components/history/HistoryView';
 import { ChatHistoryView } from '@/components/history/ChatHistoryView';
 import { PaginationMetadata } from '@/components/ui/pagination-bar';
+import { PageHeader } from '@/components/layout/PageHeader';
 import { Platform, PostWithRelations } from '@/types';
 import { ChatSessionSummary } from '@/app/(dashboard)/chat/page';
 import { MessageSquare, FileText, Loader2 } from 'lucide-react';
@@ -129,8 +130,8 @@ function HistoryPageContent() {
     router.replace(`/history?tab=${tab}`);
   };
 
-  const handlePostClick = (post: PostWithRelations) => {
-    console.log('Open post:', post.id);
+  const handlePostClick = (_post: PostWithRelations) => {
+    // Handled inside HistoryView preview modal
   };
 
   const handleRetryPublish = async (_postId: string) => {
@@ -139,54 +140,53 @@ function HistoryPageContent() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-extrabold tracking-tight">History</h1>
-          <p className="text-sm text-muted-foreground">
-            {activeTab === 'chats'
-              ? 'Review and resume your saved chat sessions'
-              : 'View your published posts'}
-          </p>
-        </div>
-
-        <div
-          role="tablist"
-          aria-label="History sections"
-          className="inline-flex w-full sm:w-auto items-stretch border-2 border-border bg-card p-0 select-none"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'posts'}
-            onClick={() => handleTabChange('posts')}
-            className={cn(
-              'flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2 text-sm font-sans font-bold transition-none border-r-2 border-border',
-              activeTab === 'posts'
-                ? 'bg-foreground text-background'
-                : 'bg-card text-foreground hover:bg-muted'
-            )}
+      <PageHeader
+        title="History"
+        description={
+          activeTab === 'chats'
+            ? 'Review and resume your saved chat sessions'
+            : 'View your published posts'
+        }
+        actions={
+          <div
+            role="tablist"
+            aria-label="History sections"
+            className="inline-flex w-full sm:w-auto items-stretch border-2 border-border bg-card p-0 select-none"
           >
-            <FileText className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>Published posts</span>
-          </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'posts'}
+              onClick={() => handleTabChange('posts')}
+              className={cn(
+                'flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2 text-sm font-sans font-bold transition-none border-r-2 border-border',
+                activeTab === 'posts'
+                  ? 'bg-foreground text-background'
+                  : 'bg-card text-foreground hover:bg-muted'
+              )}
+            >
+              <FileText className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>Published posts</span>
+            </button>
 
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'chats'}
-            onClick={() => handleTabChange('chats')}
-            className={cn(
-              'flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2 text-sm font-sans font-bold transition-none',
-              activeTab === 'chats'
-                ? 'bg-foreground text-background'
-                : 'bg-card text-foreground hover:bg-muted'
-            )}
-          >
-            <MessageSquare className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>Chat history</span>
-          </button>
-        </div>
-      </div>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'chats'}
+              onClick={() => handleTabChange('chats')}
+              className={cn(
+                'flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2 text-sm font-sans font-bold transition-none',
+                activeTab === 'chats'
+                  ? 'bg-foreground text-background'
+                  : 'bg-card text-foreground hover:bg-muted'
+              )}
+            >
+              <MessageSquare className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>Chat history</span>
+            </button>
+          </div>
+        }
+      />
 
       {activeTab === 'chats' ? (
         <ChatHistoryView

@@ -64,7 +64,7 @@ export function RoutingOption({
       <span
         className={cn(
           'absolute top-3 right-3 w-5 h-5 border-2 border-border grid place-items-center',
-          isSelected ? 'bg-primary text-[#0B0B0C]' : 'bg-background'
+          isSelected ? 'bg-primary text-primary-foreground' : 'bg-background'
         )}
         aria-hidden="true"
       >

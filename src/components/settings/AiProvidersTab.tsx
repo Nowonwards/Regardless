@@ -770,18 +770,18 @@ export function AiProvidersTab() {
   // Loading skeleton state
   if (loading) {
     return (
-      <div className="space-y-4">
+      <div className="space-y-4 animate-pulse" aria-busy="true" aria-label="Loading AI providers">
         <div className="flex items-center justify-between py-2">
           <div className="space-y-2">
-            <div className="h-7 w-48 border-2 border-border bg-card" />
-            <div className="h-4 w-72 border-2 border-border bg-card" />
+            <div className="h-7 w-48 border-2 border-border bg-muted" />
+            <div className="h-4 w-72 border-2 border-border bg-muted" />
           </div>
-          <div className="h-8 w-32 border-2 border-border bg-card" />
+          <div className="h-8 w-32 border-2 border-border bg-muted" />
         </div>
         {[1, 2, 3, 4].map((i) => (
-          <div key={i} className="h-20 border-2 border-border bg-card" />
+          <div key={i} className="h-20 border-2 border-border bg-muted" />
         ))}
-        <div className="h-48 border-2 border-border bg-card mt-8" />
+        <div className="h-48 border-2 border-border bg-muted mt-8" />
       </div>
     );
   }
