@@ -2,8 +2,13 @@
 const mockUserFindUnique = jest.fn();
 const mockPostCreate = jest.fn();
 const mockPostFindMany = jest.fn();
+const mockPostUpdate = jest.fn();
 const mockPostUpdateMany = jest.fn();
+const mockPostVersionUpdate = jest.fn();
 const mockListPinterestBoards = jest.fn();
+const mockCreatePinterestBoard = jest.fn();
+const mockGetDefaultPinterestBoard = jest.fn();
+const mockSetDefaultPinterestBoard = jest.fn();
 const mockGetPlatformConnectionStatus = jest.fn();
 const mockSyncSinglePostAnalytics = jest.fn();
 const mockSyncUserAnalytics = jest.fn();
@@ -14,14 +19,24 @@ jest.mock('@/lib/prisma', () => ({
     post: {
       create: (...args: unknown[]) => mockPostCreate(...args),
       findMany: (...args: unknown[]) => mockPostFindMany(...args),
+      update: (...args: unknown[]) => mockPostUpdate(...args),
       updateMany: (...args: unknown[]) => mockPostUpdateMany(...args),
+    },
+    postVersion: {
+      update: (...args: unknown[]) => mockPostVersionUpdate(...args),
     },
   },
 }));
 
 jest.mock('@/lib/composio', () => ({
   listPinterestBoards: (...args: unknown[]) => mockListPinterestBoards(...args),
+  createPinterestBoard: (...args: unknown[]) => mockCreatePinterestBoard(...args),
   getPlatformConnectionStatus: (...args: unknown[]) => mockGetPlatformConnectionStatus(...args),
+}));
+
+jest.mock('@/lib/pinterest-boards', () => ({
+  getDefaultPinterestBoard: (...args: unknown[]) => mockGetDefaultPinterestBoard(...args),
+  setDefaultPinterestBoard: (...args: unknown[]) => mockSetDefaultPinterestBoard(...args),
 }));
 
 jest.mock('@/lib/analytics', () => {
@@ -48,6 +63,20 @@ describe('Regardless MCP auth & server tools', () => {
       { id: 'board-desk', name: 'Desk Setup Finds' },
       { id: 'board-tech', name: 'Tech Gear Picks' },
     ]);
+    mockCreatePinterestBoard.mockResolvedValue({
+      id: 'board-new',
+      name: 'Tech & Everyday Finds',
+      privacy: 'PUBLIC',
+    });
+    mockGetDefaultPinterestBoard.mockResolvedValue({
+      connected: true,
+      defaultBoardId: null,
+      defaultBoardName: null,
+    });
+    mockSetDefaultPinterestBoard.mockImplementation(async (_u: string, board: any) => ({
+      defaultBoardId: board?.id || null,
+      defaultBoardName: board?.name || null,
+    }));
     mockGetPlatformConnectionStatus.mockImplementation(async (_u: string, p: string) => ({
       connected: p !== 'PINTEREST',
       connectedAccountId: p !== 'PINTEREST' ? `acc-${p.toLowerCase()}` : undefined,
@@ -78,19 +107,21 @@ describe('Regardless MCP auth & server tools', () => {
     expect(await verifyMcpToken('invalid-token')).toBeNull();
   });
 
-  it('responds to initialize and lists all 13 MCP tools', async () => {
+  it('responds to initialize and lists all 15 MCP tools', async () => {
     const init = await handleMcpJsonRpc({ jsonrpc: '2.0', id: 1, method: 'initialize' }, testUser);
     expect((init?.result as any)?.serverInfo?.name).toBe('regardless-mcp');
 
     const listed = await handleMcpJsonRpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, testUser);
     const toolNames = (listed?.result as any)?.tools.map((t: any) => t.name);
     expect(toolNames).toHaveLength(MCP_TOOLS.length);
-    expect(MCP_TOOLS.length).toBe(13);
+    expect(MCP_TOOLS.length).toBe(15);
     expect(toolNames).toEqual(
       expect.arrayContaining([
         'list_connected_platforms',
         'create_post',
         'list_posts',
+        'create_pinterest_board',
+        'update_post',
         'approve_post',
         'get_post_analytics',
         'get_analytics_summary',
@@ -381,5 +412,86 @@ describe('Regardless MCP auth & server tools', () => {
       { id: 'posted-1', reason: 'Post is already published (POSTED)' },
       { id: 'missing-99', reason: 'Post not found' },
     ]);
+  });
+
+  it('creates a Pinterest board and sets it as default via MCP', async () => {
+    const res = await handleMcpJsonRpc(
+      {
+        jsonrpc: '2.0',
+        id: 14,
+        method: 'tools/call',
+        params: {
+          name: 'create_pinterest_board',
+          arguments: {
+            name: 'Tech & Everyday Finds',
+            description: 'Curated tech & desk essentials',
+            privacy: 'PUBLIC',
+            set_as_default: true,
+          },
+        },
+      },
+      testUser
+    );
+    const payload = JSON.parse((res?.result as any).content[0].text);
+    expect(payload.success).toBe(true);
+    expect(payload.board.id).toBe('board-new');
+    expect(payload.defaultBoardId).toBe('board-new');
+    expect(mockSetDefaultPinterestBoard).toHaveBeenCalledWith(testUser.id, {
+      id: 'board-new',
+      name: 'Tech & Everyday Finds',
+    });
+  });
+
+  it('batch-updates Pinterest board on drafts and their latest versions via update_post', async () => {
+    mockPostFindMany.mockResolvedValueOnce([
+      {
+        id: 'pin-1',
+        title: 'Lamp',
+        platform: 'PINTEREST',
+        status: 'DRAFTED',
+        content: { format: 'pin', caption: 'Warm light', slides: [], hashtags: [], altTexts: [] },
+        versions: [
+          {
+            id: 'ver-1',
+            content: { format: 'pin', caption: 'Warm light', slides: [], hashtags: [], altTexts: [] },
+          },
+        ],
+      },
+      {
+        id: 'pin-posted',
+        title: 'Live Pin',
+        platform: 'PINTEREST',
+        status: 'POSTED',
+        content: { format: 'pin' },
+        versions: [],
+      },
+    ]);
+    mockPostUpdate.mockResolvedValue({});
+    mockPostVersionUpdate.mockResolvedValue({});
+
+    const res = await handleMcpJsonRpc(
+      {
+        jsonrpc: '2.0',
+        id: 15,
+        method: 'tools/call',
+        params: {
+          name: 'update_post',
+          arguments: {
+            post_ids: ['pin-1', 'pin-posted'],
+            board_id: 'board-new',
+            board_name: 'Tech & Everyday Finds',
+          },
+        },
+      },
+      testUser
+    );
+    const payload = JSON.parse((res?.result as any).content[0].text);
+    expect(payload.success).toBe(true);
+    expect(payload.updatedCount).toBe(1);
+    expect(payload.updated[0].boardId).toBe('board-new');
+    expect(payload.skipped).toEqual([
+      { id: 'pin-posted', reason: 'Post is already published (POSTED)' },
+    ]);
+    expect(mockPostVersionUpdate).toHaveBeenCalledTimes(1);
   });
 });

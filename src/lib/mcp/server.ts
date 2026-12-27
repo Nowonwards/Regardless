@@ -1,6 +1,14 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { listPinterestBoards, getPlatformConnectionStatus } from '@/lib/composio';
+import {
+  createPinterestBoard,
+  listPinterestBoards,
+  getPlatformConnectionStatus,
+} from '@/lib/composio';
+import {
+  getDefaultPinterestBoard,
+  setDefaultPinterestBoard,
+} from '@/lib/pinterest-boards';
 import { getResolvedAiCredentials } from '@/lib/ai-config';
 import { critiquePostDraft } from '@/lib/agents/critic';
 import { publishSinglePost } from '@/lib/jobs/scheduler';
@@ -179,11 +187,71 @@ export const MCP_TOOLS = [
   {
     name: 'list_pinterest_boards',
     description:
-      'List all Pinterest boards from the user’s connected Pinterest account so affiliate Pins can target the right niche board.',
+      'List all Pinterest boards from the user’s connected Pinterest account along with the saved default publishing board.',
     inputSchema: {
       type: 'object',
       properties: {},
       additionalProperties: false,
+    },
+  },
+  {
+    name: 'create_pinterest_board',
+    description:
+      'Create a new Pinterest board on the user’s connected Pinterest account (defaults to PUBLIC privacy) and optionally save it as the default publishing board.',
+    inputSchema: {
+      type: 'object',
+      required: ['name'],
+      properties: {
+        name: { type: 'string', description: 'Board name (1-50 characters)' },
+        description: { type: 'string', description: 'Optional board description' },
+        privacy: {
+          type: 'string',
+          enum: ['PUBLIC', 'SECRET'],
+          default: 'PUBLIC',
+          description: 'Board visibility (PUBLIC recommended; SECRET requires boards:write_secret scope)',
+        },
+        set_as_default: {
+          type: 'boolean',
+          default: true,
+          description: 'When true, saves the newly created board as the default Pinterest board.',
+        },
+      },
+    },
+  },
+  {
+    name: 'update_post',
+    description:
+      'Update fields (board_id, board_name, title, caption, hashtags, destination_url, affiliate_disclosure) on one or more draft posts across Instagram, LinkedIn, or Pinterest. Updates both the post and its latest version so scheduled/live publishing uses the changes.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        post_id: { type: 'string', description: 'Single post ID to update' },
+        post_ids: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Array of post IDs to update in a single batch',
+        },
+        title: { type: 'string', description: 'Optional updated post title' },
+        caption: { type: 'string', description: 'Optional updated caption/description' },
+        hashtags: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional replacement hashtags',
+        },
+        destination_url: {
+          type: 'string',
+          description: 'Optional updated Pinterest affiliate/destination URL',
+        },
+        board_id: { type: 'string', description: 'Optional Pinterest board ID to assign' },
+        board_name: {
+          type: 'string',
+          description: 'Optional Pinterest board name (matched automatically if board_id omitted)',
+        },
+        affiliate_disclosure: {
+          type: 'boolean',
+          description: 'Optional toggle for FTC #affiliate disclosure',
+        },
+      },
     },
   },
   {
@@ -374,6 +442,17 @@ async function resolveBoardSelection(
     return { boardId: cleanId, ...(cleanName ? { boardName: cleanName } : {}) };
   }
   if (!cleanName) {
+    try {
+      const defaults = await getDefaultPinterestBoard(userId);
+      if (defaults.defaultBoardId) {
+        return {
+          boardId: defaults.defaultBoardId,
+          ...(defaults.defaultBoardName ? { boardName: defaults.defaultBoardName } : {}),
+        };
+      }
+    } catch {
+      // Non-fatal fallback
+    }
     return {};
   }
 
@@ -957,11 +1036,196 @@ export async function handleMcpJsonRpc(
     }
 
     if (toolName === 'list_pinterest_boards') {
-      const boards = await listPinterestBoards(user.id);
+      const [boards, defaults] = await Promise.all([
+        listPinterestBoards(user.id),
+        getDefaultPinterestBoard(user.id).catch(() => ({
+          connected: true,
+          defaultBoardId: null,
+          defaultBoardName: null,
+        })),
+      ]);
       return {
         jsonrpc: '2.0',
         id,
-        result: textResult({ count: boards.length, boards }),
+        result: textResult({
+          count: boards.length,
+          defaultBoardId: defaults.defaultBoardId,
+          defaultBoardName: defaults.defaultBoardName,
+          boards,
+        }),
+      };
+    }
+
+    if (toolName === 'create_pinterest_board') {
+      const name = String(args.name || '').trim();
+      if (!name || name.length > 50) {
+        return {
+          jsonrpc: '2.0',
+          id,
+          result: textResult(
+            { error: 'Board name is required and must be 50 characters or fewer.' },
+            true
+          ),
+        };
+      }
+      const description =
+        typeof args.description === 'string' && args.description.trim()
+          ? args.description.trim()
+          : undefined;
+      const privacy = args.privacy === 'SECRET' ? 'SECRET' : 'PUBLIC';
+      const board = await createPinterestBoard(user.id, { name, description, privacy });
+
+      const existingDefaults = await getDefaultPinterestBoard(user.id).catch(() => ({
+        connected: true,
+        defaultBoardId: null,
+        defaultBoardName: null,
+      }));
+      const shouldSetDefault = args.set_as_default !== false || !existingDefaults.defaultBoardId;
+      const defaults = shouldSetDefault
+        ? await setDefaultPinterestBoard(user.id, { id: board.id, name: board.name })
+        : existingDefaults;
+
+      return {
+        jsonrpc: '2.0',
+        id,
+        result: textResult({
+          success: true,
+          board,
+          defaultBoardId: defaults.defaultBoardId,
+          defaultBoardName: defaults.defaultBoardName,
+        }),
+      };
+    }
+
+    if (toolName === 'update_post') {
+      const idSet = new Set<string>();
+      if (typeof args.post_id === 'string' && args.post_id.trim()) {
+        idSet.add(args.post_id.trim());
+      }
+      if (Array.isArray(args.post_ids)) {
+        for (const rawId of args.post_ids) {
+          if (typeof rawId === 'string' && rawId.trim()) {
+            idSet.add(rawId.trim());
+          }
+        }
+      }
+
+      const ids = Array.from(idSet);
+      if (ids.length === 0) {
+        return {
+          jsonrpc: '2.0',
+          id,
+          result: textResult({ error: 'Provide post_id or a non-empty post_ids array.' }, true),
+        };
+      }
+
+      let normalizedDestinationUrl: string | undefined;
+      if (typeof args.destination_url === 'string' && args.destination_url.trim()) {
+        const urlCheck = validateAffiliateDestinationUrl(args.destination_url);
+        if (!urlCheck.valid || !urlCheck.normalizedUrl) {
+          return {
+            jsonrpc: '2.0',
+            id,
+            result: textResult({ error: urlCheck.error || 'Invalid destination_url.' }, true),
+          };
+        }
+        normalizedDestinationUrl = urlCheck.normalizedUrl;
+      }
+
+      const hasBoardInput =
+        (typeof args.board_id === 'string' && args.board_id.trim().length > 0) ||
+        (typeof args.board_name === 'string' && args.board_name.trim().length > 0);
+      const resolvedBoard = hasBoardInput
+        ? await resolveBoardSelection(
+            user.id,
+            typeof args.board_id === 'string' ? args.board_id : undefined,
+            typeof args.board_name === 'string' ? args.board_name : undefined
+          )
+        : {};
+
+      const foundPosts = await prisma.post.findMany({
+        where: { id: { in: ids }, userId: user.id },
+        include: { versions: { orderBy: { version: 'desc' }, take: 1 } },
+      });
+      const foundMap = new Map(foundPosts.map((p) => [p.id, p]));
+
+      const updated: Array<{ id: string; title: string; platform: string; boardId: string | null; boardName: string | null }> = [];
+      const skipped: Array<{ id: string; reason: string }> = [];
+
+      for (const reqId of ids) {
+        const post = foundMap.get(reqId);
+        if (!post) {
+          skipped.push({ id: reqId, reason: 'Post not found' });
+          continue;
+        }
+        if (post.status === 'POSTED') {
+          skipped.push({ id: reqId, reason: 'Post is already published (POSTED)' });
+          continue;
+        }
+
+        const currentContent = ((post.versions?.[0]?.content || post.content || {}) as unknown) as PostContent;
+        const nextTitle =
+          typeof args.title === 'string' && args.title.trim()
+            ? args.title.trim().slice(0, post.platform === 'PINTEREST' ? PINTEREST_TITLE_MAX_CHARS : 160)
+            : post.title;
+        const nextContent: PostContent = {
+          ...currentContent,
+          ...(typeof args.caption === 'string' ? { caption: args.caption } : {}),
+          ...(Array.isArray(args.hashtags)
+            ? {
+                hashtags: args.hashtags
+                  .map((t: unknown) => String(t).trim().replace(/\s+/g, ''))
+                  .filter(Boolean)
+                  .map((t: string) => (t.startsWith('#') ? t : `#${t}`)),
+              }
+            : {}),
+          ...(normalizedDestinationUrl ? { destinationUrl: normalizedDestinationUrl } : {}),
+          ...(resolvedBoard.boardId ? { boardId: resolvedBoard.boardId } : {}),
+          ...(resolvedBoard.boardName ? { boardName: resolvedBoard.boardName } : {}),
+          ...(typeof args.affiliate_disclosure === 'boolean'
+            ? { affiliateDisclosure: args.affiliate_disclosure }
+            : {}),
+        };
+
+        await prisma.post.update({
+          where: { id: post.id },
+          data: {
+            title: nextTitle,
+            content: nextContent as unknown as Prisma.InputJsonValue,
+          },
+        });
+
+        const latestVersion = post.versions?.[0];
+        if (latestVersion?.id) {
+          await prisma.postVersion.update({
+            where: { id: latestVersion.id },
+            data: {
+              content: nextContent as unknown as Prisma.InputJsonValue,
+            },
+          });
+        }
+
+        updated.push({
+          id: post.id,
+          title: nextTitle,
+          platform: post.platform,
+          boardId: nextContent.boardId || null,
+          boardName: nextContent.boardName || null,
+        });
+      }
+
+      return {
+        jsonrpc: '2.0',
+        id,
+        result: textResult(
+          {
+            success: updated.length > 0,
+            updatedCount: updated.length,
+            updated,
+            ...(skipped.length > 0 ? { skipped } : {}),
+          },
+          updated.length === 0
+        ),
       };
     }
 

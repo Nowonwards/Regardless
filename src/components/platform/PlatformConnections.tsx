@@ -13,13 +13,15 @@ import {
   RefreshCw,
   Shield,
   Calendar,
+  Plus,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Separator } from '@/components/ui/separator';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { Platform, ConnectionStatus, PlatformConnection } from '@/types';
+import { Platform, ConnectionStatus, PlatformConnection, PinterestBoard } from '@/types';
 import { cn } from '@/lib/utils';
 
 const PLATFORM_CONFIG = {
@@ -72,7 +74,128 @@ export function PlatformConnections({
   const [pendingDisconnect, setPendingDisconnect] = useState<Platform | null>(null);
   const [isDisconnecting, setIsDisconnecting] = useState(false);
 
+  // Pinterest Default Board management state
+  const [pinBoards, setPinBoards] = useState<PinterestBoard[]>([]);
+  const [defaultBoardId, setDefaultBoardId] = useState<string>('');
+  const [defaultBoardName, setDefaultBoardName] = useState<string>('');
+  const [loadingPinBoards, setLoadingPinBoards] = useState(false);
+  const [pinBoardError, setPinBoardError] = useState<string | null>(null);
+  const [pinBoardSavedMsg, setPinBoardSavedMsg] = useState<string | null>(null);
+  const [savingDefaultBoard, setSavingDefaultBoard] = useState(false);
+  const [showCreateBoardForm, setShowCreateBoardForm] = useState(false);
+  const [newBoardName, setNewBoardName] = useState('');
+  const [newBoardDesc, setNewBoardDesc] = useState('');
+  const [newBoardPrivacy, setNewBoardPrivacy] = useState<'PUBLIC' | 'SECRET'>('PUBLIC');
+  const [creatingBoard, setCreatingBoard] = useState(false);
+
   const safeConnections = Array.isArray(connections) ? connections.filter(Boolean) : [];
+  const pinterestConnected = safeConnections.some(
+    (c) => c?.platform === 'PINTEREST' && c?.status === 'CONNECTED'
+  );
+
+  const fetchPinterestBoards = async () => {
+    setLoadingPinBoards(true);
+    setPinBoardError(null);
+    try {
+      const res = await fetch('/api/platforms/pinterest/boards');
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || 'Could not load Pinterest boards.');
+      }
+      const loadedBoards = Array.isArray(data?.boards) ? (data.boards as PinterestBoard[]) : [];
+      setPinBoards(loadedBoards);
+      setDefaultBoardId(typeof data?.defaultBoardId === 'string' ? data.defaultBoardId : '');
+      setDefaultBoardName(typeof data?.defaultBoardName === 'string' ? data.defaultBoardName : '');
+      if (loadedBoards.length === 0) {
+        setShowCreateBoardForm(true);
+      }
+    } catch (err) {
+      setPinBoardError(err instanceof Error ? err.message : 'Failed to load Pinterest boards.');
+    } finally {
+      setLoadingPinBoards(false);
+    }
+  };
+
+  useEffect(() => {
+    if (pinterestConnected) {
+      fetchPinterestBoards();
+    } else {
+      setPinBoards([]);
+      setDefaultBoardId('');
+      setDefaultBoardName('');
+      setPinBoardError(null);
+    }
+  }, [pinterestConnected]);
+
+  const handleSaveDefaultBoard = async (nextBoardId: string) => {
+    const selected = pinBoards.find((b) => b.id === nextBoardId);
+    setSavingDefaultBoard(true);
+    setPinBoardError(null);
+    setPinBoardSavedMsg(null);
+    try {
+      const res = await fetch('/api/platforms/pinterest/boards', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          boardId: nextBoardId || null,
+          boardName: selected?.name || null,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || 'Could not save default board.');
+      }
+      setDefaultBoardId(data.defaultBoardId || '');
+      setDefaultBoardName(data.defaultBoardName || '');
+      setPinBoardSavedMsg('Default board saved');
+      setTimeout(() => setPinBoardSavedMsg(null), 2500);
+    } catch (err) {
+      setPinBoardError(err instanceof Error ? err.message : 'Failed to save default board.');
+    } finally {
+      setSavingDefaultBoard(false);
+    }
+  };
+
+  const handleCreateBoard = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanName = newBoardName.trim();
+    if (!cleanName) return;
+
+    setCreatingBoard(true);
+    setPinBoardError(null);
+    setPinBoardSavedMsg(null);
+    try {
+      const res = await fetch('/api/platforms/pinterest/boards', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: cleanName,
+          description: newBoardDesc.trim() || undefined,
+          privacy: newBoardPrivacy,
+          setAsDefault: true,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || 'Could not create Pinterest board.');
+      }
+      if (data.board) {
+        setPinBoards((prev) => [data.board, ...prev.filter((b) => b.id !== data.board.id)]);
+      }
+      setDefaultBoardId(data.defaultBoardId || data.board?.id || '');
+      setDefaultBoardName(data.defaultBoardName || data.board?.name || cleanName);
+      setNewBoardName('');
+      setNewBoardDesc('');
+      setNewBoardPrivacy('PUBLIC');
+      setShowCreateBoardForm(false);
+      setPinBoardSavedMsg(`Created "${data.board?.name || cleanName}" & set as default`);
+      setTimeout(() => setPinBoardSavedMsg(null), 3500);
+    } catch (err) {
+      setPinBoardError(err instanceof Error ? err.message : 'Failed to create Pinterest board.');
+    } finally {
+      setCreatingBoard(false);
+    }
+  };
 
   const getConnection = (platform: Platform) =>
     safeConnections.find((c) => c?.platform === platform);
@@ -283,6 +406,195 @@ export function PlatformConnections({
           );
         })}
       </div>
+
+      {pinterestConnected && (
+        <Card className="rounded-none border-2 border-border bg-card">
+          <CardHeader className="pb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <CardTitle className="font-display text-base font-bold flex items-center gap-2">
+                  <span className="inline-flex items-center justify-center w-5 h-5 border border-[#E60023] text-[#E60023] font-mono font-bold text-[10px]">
+                    P
+                  </span>
+                  Pinterest Default Board
+                </CardTitle>
+                <CardDescription className="text-xs font-mono text-muted-foreground">
+                  Choose where Pins publish by default. You can still pick a different board per Pin inside Drafts or via MCP.
+                </CardDescription>
+              </div>
+              <div className="flex items-center gap-2">
+                {pinBoardSavedMsg && (
+                  <span className="font-mono text-[10px] font-bold uppercase text-emerald-600 dark:text-emerald-400">
+                    {pinBoardSavedMsg}
+                  </span>
+                )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={fetchPinterestBoards}
+                  disabled={loadingPinBoards}
+                  className="h-8 gap-1.5 rounded-none border border-border font-mono text-[11px] font-bold"
+                >
+                  {loadingPinBoards ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  )}
+                  Refresh
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => setShowCreateBoardForm((prev) => !prev)}
+                  className="h-8 gap-1.5 rounded-none border border-border font-mono text-[11px] font-bold"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  {showCreateBoardForm ? 'Close' : 'New Board'}
+                </Button>
+              </div>
+            </div>
+          </CardHeader>
+
+          <CardContent className="space-y-4">
+            {pinBoardError && (
+              <div className="p-2.5 border border-destructive bg-destructive/10 text-destructive text-xs font-mono flex items-start gap-2">
+                <AlertCircle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+                <span>{pinBoardError}</span>
+              </div>
+            )}
+
+            {loadingPinBoards && pinBoards.length === 0 ? (
+              <div className="flex items-center gap-2 text-xs font-mono text-muted-foreground py-1">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <span>Loading your Pinterest boards...</span>
+              </div>
+            ) : pinBoards.length > 0 ? (
+              <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                <label
+                  htmlFor="default-pinterest-board"
+                  className="font-mono text-[11px] font-bold uppercase tracking-wider text-muted-foreground shrink-0"
+                >
+                  Default board
+                </label>
+                <select
+                  id="default-pinterest-board"
+                  value={defaultBoardId}
+                  onChange={(e) => handleSaveDefaultBoard(e.target.value)}
+                  disabled={savingDefaultBoard}
+                  className="flex-1 max-w-sm h-9 px-2.5 border border-border bg-background font-mono text-xs rounded-none"
+                >
+                  <option value="">First available board</option>
+                  {pinBoards.map((board) => (
+                    <option key={board.id} value={board.id}>
+                      {board.name}
+                      {typeof board.pinCount === 'number' ? ` (${board.pinCount} pins)` : ''}
+                    </option>
+                  ))}
+                </select>
+                {defaultBoardName && (
+                  <Badge variant="outline" className="font-mono text-[10px] rounded-none w-fit">
+                    Active: {defaultBoardName}
+                  </Badge>
+                )}
+              </div>
+            ) : (
+              <div className="p-3 border border-border bg-surface text-xs font-mono text-foreground">
+                No Pinterest boards found on your connected account yet. Pinterest requires a board to publish Pins — create your first board below.
+              </div>
+            )}
+
+            {showCreateBoardForm && (
+              <form
+                onSubmit={handleCreateBoard}
+                className="p-4 border border-border bg-surface/60 space-y-3"
+              >
+                <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-foreground">
+                  Create Pinterest Board
+                </p>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="sm:col-span-2 space-y-1">
+                    <label
+                      htmlFor="new-pinterest-board-name"
+                      className="text-[10px] font-mono uppercase text-muted-foreground"
+                    >
+                      Board Name (max 50 chars)
+                    </label>
+                    <Input
+                      id="new-pinterest-board-name"
+                      value={newBoardName}
+                      onChange={(e) => setNewBoardName(e.target.value)}
+                      maxLength={50}
+                      placeholder="e.g. Tech & Everyday Finds"
+                      required
+                      className="h-9 rounded-none border border-border bg-background font-mono text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="new-pinterest-board-privacy"
+                      className="text-[10px] font-mono uppercase text-muted-foreground"
+                    >
+                      Visibility
+                    </label>
+                    <select
+                      id="new-pinterest-board-privacy"
+                      value={newBoardPrivacy}
+                      onChange={(e) =>
+                        setNewBoardPrivacy(e.target.value === 'SECRET' ? 'SECRET' : 'PUBLIC')
+                      }
+                      className="w-full h-9 px-2 border border-border bg-background font-mono text-xs rounded-none"
+                    >
+                      <option value="PUBLIC">Public</option>
+                      <option value="SECRET">Secret</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="space-y-1">
+                  <label
+                    htmlFor="new-pinterest-board-desc"
+                    className="text-[10px] font-mono uppercase text-muted-foreground"
+                  >
+                    Description (optional)
+                  </label>
+                  <Input
+                    id="new-pinterest-board-desc"
+                    value={newBoardDesc}
+                    onChange={(e) => setNewBoardDesc(e.target.value)}
+                    maxLength={500}
+                    placeholder="Curated gear, desk setup essentials, and everyday finds."
+                    className="h-9 rounded-none border border-border bg-background font-mono text-xs"
+                  />
+                </div>
+                <div className="flex items-center justify-end gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setShowCreateBoardForm(false)}
+                    className="h-8 rounded-none border border-border font-mono text-xs"
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={creatingBoard || !newBoardName.trim()}
+                    className="h-8 rounded-none border border-border bg-primary text-primary-foreground font-mono text-xs font-bold gap-1.5"
+                  >
+                    {creatingBoard ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Plus className="h-3.5 w-3.5" />
+                    )}
+                    {creatingBoard ? 'Creating...' : 'Create & Set Default'}
+                  </Button>
+                </div>
+              </form>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       <Card className="rounded-none border border-border shadow-[4px_4px_0_0_var(--border)]">
         <CardHeader>

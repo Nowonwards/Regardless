@@ -679,6 +679,68 @@ export async function listPinterestBoards(userId: string): Promise<PinterestBoar
 }
 
 /**
+ * Creates a new Pinterest board on the user's connected Pinterest account via Composio.
+ * Defaults to PUBLIC privacy (SECRET requires boards:write_secret scope).
+ */
+export async function createPinterestBoard(
+  userId: string,
+  params: {
+    name: string;
+    description?: string;
+    privacy?: 'PUBLIC' | 'SECRET';
+  }
+): Promise<PinterestBoard> {
+  const cleanName = params.name.trim();
+  if (!cleanName || cleanName.length > 50) {
+    throw new Error('Board name is required and must be 50 characters or fewer.');
+  }
+
+  const basePayload: Record<string, unknown> = {
+    name: cleanName,
+  };
+  if (params.description?.trim()) {
+    basePayload.description = params.description.trim().slice(0, 500);
+  }
+  const desiredPrivacy = params.privacy === 'SECRET' ? 'SECRET' : 'PUBLIC';
+
+  try {
+    const session = await composioClient.create(userId);
+    let res = await session.execute('PINTEREST_CREATE_BOARD', {
+      ...basePayload,
+      privacy: desiredPrivacy,
+    });
+
+    if (res.error && /privacy/i.test(String(res.error))) {
+      res = await session.execute('PINTEREST_CREATE_BOARD', basePayload);
+    }
+
+    if (res.error) {
+      throw new Error(String(res.error));
+    }
+
+    const data = (res.data || {}) as Record<string, unknown>;
+    const id = String(data.id ?? data.board_id ?? '').trim();
+    if (!id) {
+      throw new Error('Pinterest board was created but no board ID was returned.');
+    }
+
+    return {
+      id,
+      name: String(data.name || cleanName),
+      ...(typeof data.description === 'string' && data.description
+        ? { description: data.description }
+        : params.description?.trim()
+          ? { description: params.description.trim() }
+          : {}),
+      privacy: typeof data.privacy === 'string' ? data.privacy : desiredPrivacy,
+      ...(typeof data.pin_count === 'number' ? { pinCount: data.pin_count } : { pinCount: 0 }),
+    };
+  } catch (err) {
+    throw new Error(formatComposioError(err));
+  }
+}
+
+/**
  * Publishes a Pin to Pinterest via Composio using PINTEREST_LIST_BOARDS + PINTEREST_CREATE_PIN.
  */
 async function publishPinterestContent(

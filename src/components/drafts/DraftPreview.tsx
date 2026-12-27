@@ -142,6 +142,12 @@ export function DraftPreview({
   const [pinBoardName, setPinBoardName] = useState(post.content?.boardName || '');
   const [pinDisclosure, setPinDisclosure] = useState(Boolean(post.content?.affiliateDisclosure));
   const [pinBoards, setPinBoards] = useState<PinterestBoard[]>([]);
+  const [pinDefaultBoardId, setPinDefaultBoardId] = useState<string | null>(null);
+  const [pinDefaultBoardName, setPinDefaultBoardName] = useState<string | null>(null);
+  const [showNewPinBoard, setShowNewPinBoard] = useState(false);
+  const [newPinBoardName, setNewPinBoardName] = useState('');
+  const [isCreatingPinBoard, setIsCreatingPinBoard] = useState(false);
+  const [newPinBoardError, setNewPinBoardError] = useState<string | null>(null);
   const [isSavingPinMeta, setIsSavingPinMeta] = useState(false);
   const [pinMetaSavedMsg, setPinMetaSavedMsg] = useState<string | null>(null);
 
@@ -176,15 +182,55 @@ export function DraftPreview({
     fetch('/api/platforms/pinterest/boards')
       .then((res) => res.json())
       .then((data) => {
-        if (active && Array.isArray(data?.boards)) {
+        if (!active) return;
+        if (Array.isArray(data?.boards)) {
           setPinBoards(data.boards);
         }
+        setPinDefaultBoardId(typeof data?.defaultBoardId === 'string' ? data.defaultBoardId : null);
+        setPinDefaultBoardName(
+          typeof data?.defaultBoardName === 'string' ? data.defaultBoardName : null
+        );
       })
       .catch(() => null);
     return () => {
       active = false;
     };
   }, [post.platform]);
+
+  const handleQuickCreatePinBoard = async () => {
+    const cleanName = newPinBoardName.trim();
+    if (!cleanName) return;
+    setIsCreatingPinBoard(true);
+    setNewPinBoardError(null);
+    try {
+      const res = await fetch('/api/platforms/pinterest/boards', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: cleanName,
+          privacy: 'PUBLIC',
+          setAsDefault: !pinDefaultBoardId,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || 'Could not create Pinterest board.');
+      }
+      if (data.board) {
+        setPinBoards((prev) => [data.board, ...prev.filter((b) => b.id !== data.board.id)]);
+        setPinBoardId(data.board.id);
+        setPinBoardName(data.board.name);
+      }
+      if (data.defaultBoardId) setPinDefaultBoardId(data.defaultBoardId);
+      if (data.defaultBoardName) setPinDefaultBoardName(data.defaultBoardName);
+      setNewPinBoardName('');
+      setShowNewPinBoard(false);
+    } catch (err) {
+      setNewPinBoardError(err instanceof Error ? err.message : 'Failed to create board.');
+    } finally {
+      setIsCreatingPinBoard(false);
+    }
+  };
 
   useEffect(() => {
     if (reelStatus !== 'queued' && reelStatus !== 'rendering') return;
@@ -1239,29 +1285,76 @@ export function DraftPreview({
                         </p>
                       )}
                     </div>
-                    {pinBoards.length > 0 && (
-                      <div className="space-y-1">
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
                         <label className="text-[10px] font-mono uppercase text-muted-foreground">
                           Board
                         </label>
-                        <select
-                          value={pinBoardId}
-                          onChange={(e) => {
-                            const selected = pinBoards.find((b) => b.id === e.target.value);
-                            setPinBoardId(e.target.value);
-                            setPinBoardName(selected?.name || '');
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNewPinBoardError(null);
+                            setShowNewPinBoard((prev) => !prev);
                           }}
-                          className="w-full h-9 px-2 border border-border bg-background font-mono text-xs"
+                          className="font-mono text-[10px] font-bold uppercase text-primary hover:underline"
                         >
-                          <option value="">Default first board</option>
-                          {pinBoards.map((b) => (
-                            <option key={b.id} value={b.id}>
-                              {b.name}
-                            </option>
-                          ))}
-                        </select>
+                          {showNewPinBoard ? 'Cancel' : '+ New Board'}
+                        </button>
                       </div>
-                    )}
+                      <select
+                        value={pinBoardId}
+                        onChange={(e) => {
+                          const selected = pinBoards.find((b) => b.id === e.target.value);
+                          setPinBoardId(e.target.value);
+                          setPinBoardName(selected?.name || '');
+                        }}
+                        className="w-full h-9 px-2 border border-border bg-background font-mono text-xs"
+                      >
+                        <option value="">
+                          {pinDefaultBoardName
+                            ? `Use default board (${pinDefaultBoardName})`
+                            : pinDefaultBoardId
+                              ? 'Use saved default board'
+                              : pinBoards.length > 0
+                                ? 'Default first board'
+                                : 'No boards yet — create one'}
+                        </option>
+                        {pinBoards.map((b) => (
+                          <option key={b.id} value={b.id}>
+                            {b.name}
+                          </option>
+                        ))}
+                      </select>
+
+                      {showNewPinBoard && (
+                        <div className="p-2.5 border border-border bg-surface space-y-2">
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="text"
+                              value={newPinBoardName}
+                              onChange={(e) => setNewPinBoardName(e.target.value)}
+                              maxLength={50}
+                              placeholder="New board name..."
+                              className="flex-1 h-8 px-2 border border-border bg-background font-mono text-xs"
+                            />
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={handleQuickCreatePinBoard}
+                              disabled={isCreatingPinBoard || !newPinBoardName.trim()}
+                              className="h-8 px-3 text-[11px] rounded-none border border-border"
+                            >
+                              {isCreatingPinBoard ? 'Creating...' : 'Create'}
+                            </Button>
+                          </div>
+                          {newPinBoardError && (
+                            <p className="text-[10px] font-mono text-destructive">
+                              {newPinBoardError}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </div>
                     <label className="flex items-center gap-2 text-xs text-foreground cursor-pointer select-none">
                       <input
                         type="checkbox"

@@ -164,7 +164,15 @@ export class PinterestPublisher extends BasePublisher {
 
   async publish(input: PublishInput): Promise<PublishResult> {
     const { publishToPlatform } = await import('./composio');
+    const { extractDefaultBoardFromMetadata } = await import('./pinterest-boards');
     const formatted = this.formatContentForPlatform(input.content);
+
+    if (!formatted.boardId) {
+      const { defaultBoardId } = extractDefaultBoardFromMetadata(input.connection?.metadata);
+      if (defaultBoardId) {
+        formatted.boardId = defaultBoardId;
+      }
+    }
 
     try {
       const result = await publishToPlatform(input.userId, 'PINTEREST', formatted);

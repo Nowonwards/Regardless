@@ -99,7 +99,7 @@ export function McpIntegrationCard() {
             </CardDescription>
           </div>
           <Badge variant="outline" className="font-mono text-[10px] uppercase rounded-none">
-            {tools.length || 13} tools
+            {tools.length || 15} tools
           </Badge>
         </div>
       </CardHeader>
