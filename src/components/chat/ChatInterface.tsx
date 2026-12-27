@@ -19,10 +19,13 @@ import {
   Layers,
   Image as ImageIcon,
   Film,
+  FileText,
+  Pin,
 } from 'lucide-react';
 import { Toggle } from '@/components/ui/toggle-switch';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Platform, IdeaContent, PostFormat } from '@/types';
+import { PLATFORM_SPECS, getPlatformSpec, enforcePlatformFormat } from '@/lib/platform-specs';
 import {
   extractStyleOverridesFromPrompt,
   parseCreativeDirection,
@@ -88,35 +91,28 @@ interface ChatInterfaceProps {
   initialPlatform?: Platform | null;
 }
 
-type SelectableIdeaFormat = 'carousel' | 'single-image' | 'video';
+type SelectableIdeaFormat = PostFormat;
 
-const IDEA_FORMAT_OPTIONS: Array<{ value: SelectableIdeaFormat; label: string }> = [
-  { value: 'carousel', label: 'Carousel' },
-  { value: 'single-image', label: 'Image' },
-  { value: 'video', label: 'Reel' },
-];
+function getFormatOptionsForPlatform(
+  platform: Platform
+): Array<{ value: PostFormat; label: string }> {
+  const spec = getPlatformSpec(platform);
+  return spec.allowedFormats.map((fmt) => ({
+    value: fmt,
+    label: spec.formatLabels[fmt] || fmt,
+  }));
+}
 
-function normalizeIdeaFormat(fmt?: string | null): SelectableIdeaFormat {
-  const lower = String(fmt || '').trim().toLowerCase();
-  if (lower.includes('reel') || lower.includes('video') || lower.includes('short')) {
-    return 'video';
-  }
-  if (
-    lower === 'single-image' ||
-    lower === 'single_image' ||
-    lower === 'image' ||
-    lower === 'pin' ||
-    lower === 'poster'
-  ) {
-    return 'single-image';
-  }
-  return 'carousel';
+function normalizeIdeaFormat(fmt?: string | null, platform: Platform = 'INSTAGRAM'): PostFormat {
+  return enforcePlatformFormat(fmt, platform);
 }
 
 function extractIdeasFromContent(
   text: string,
   defaultPlatform: Platform = 'INSTAGRAM',
-  userPromptText?: string
+  userPromptText?: string,
+  sources?: TavilySource[],
+  searchQuery?: string
 ): IdeaContent[] {
   if (!text) return [];
   const ideas: IdeaContent[] = [];
@@ -144,10 +140,10 @@ function extractIdeasFromContent(
                 ? parseCreativeDirection(item.creativeDirection, detectedOverride)
                 : undefined;
 
-            const rawFormat = String(item.suggestedFormat || 'carousel').trim().toLowerCase();
-            let resolvedFormat: PostFormat =
-              rawFormat === 'pin' ? 'pin' : normalizeIdeaFormat(rawFormat);
-            if (enforceNonVideoGuard && normalizeIdeaFormat(rawFormat) === 'video') {
+            const ideaPlatform = (item.platform || defaultPlatform || 'INSTAGRAM').toUpperCase() as Platform;
+            const rawFormat = String(item.suggestedFormat || '').trim().toLowerCase();
+            let resolvedFormat: PostFormat = normalizeIdeaFormat(rawFormat, ideaPlatform);
+            if (enforceNonVideoGuard && resolvedFormat === 'video') {
               resolvedFormat = 'carousel';
             }
 
@@ -155,7 +151,7 @@ function extractIdeasFromContent(
               id: item.id || `idea-${crypto.randomUUID().slice(0, 8)}`,
               title,
               description: item.description || item.concept || item.hook || '',
-              platform: (item.platform || defaultPlatform || 'INSTAGRAM').toUpperCase() as Platform,
+              platform: ideaPlatform,
               hook: item.hook || title,
               angle: item.angle || '',
               keyPoints: Array.isArray(item.keyPoints) ? item.keyPoints : [],
@@ -164,6 +160,9 @@ function extractIdeasFromContent(
               cta: item.cta,
               targetAudience: item.targetAudience ? String(item.targetAudience) : undefined,
               creativeDirection,
+              ...(Array.isArray(sources) && sources.length > 0 ? { sources } : {}),
+              ...(searchQuery ? { searchQuery } : {}),
+              ...(userPromptText ? { sourcePrompt: userPromptText } : {}),
             });
           }
         }
@@ -248,7 +247,7 @@ export function ChatInterface({
     if (initialPlatform && (effectiveConnected.length === 0 || effectiveConnected.includes(initialPlatform))) {
       return [initialPlatform];
     }
-    if (effectiveConnected.length > 0) return effectiveConnected;
+    if (effectiveConnected.length > 0) return [effectiveConnected[0]];
     return ['INSTAGRAM'];
   });
 
@@ -258,8 +257,11 @@ export function ChatInterface({
         if (initialPlatform && connectedPlatforms.includes(initialPlatform)) {
           return [initialPlatform];
         }
-        const valid = prev.filter((p) => connectedPlatforms.includes(p));
-        return valid.length > 0 ? valid : [connectedPlatforms[0]];
+        const active = prev[0];
+        if (active && connectedPlatforms.includes(active)) {
+          return [active];
+        }
+        return [connectedPlatforms[0]];
       });
     }
   }, [connectedPlatforms, initialPlatform]);
@@ -477,15 +479,29 @@ export function ChatInterface({
             setUsedIdeas([]);
           }
           if (data.messages && data.messages.length > 0) {
+            let lastUserPrompt = '';
             const mapped: ChatMessageItem[] = data.messages.map((m: any) => {
-              const parsedIdeas = m.role === 'assistant' ? extractIdeasFromContent(m.content) : [];
+              if (m.role === 'user' && m.content) {
+                lastUserPrompt = m.content;
+              }
               const meta = (m.metadata as any) || {};
+              const sources: TavilySource[] = Array.isArray(meta.searchSources) ? meta.searchSources : [];
+              const parsedIdeas =
+                m.role === 'assistant'
+                  ? extractIdeasFromContent(
+                      m.content,
+                      selectedPlatforms[0] || 'INSTAGRAM',
+                      lastUserPrompt,
+                      sources,
+                      meta.searchQuery
+                    )
+                  : [];
               return {
                 id: m.id,
                 role: m.role,
                 content: m.role === 'assistant' ? cleanAssistantContent(m.content) : m.content,
                 ideas: parsedIdeas,
-                searchSources: meta.searchSources || [],
+                searchSources: sources,
                 searchQuery: meta.searchQuery,
                 searchAnswer: meta.searchAnswer,
                 errorMessage: meta.error ? String(meta.errorMessage || m.content) : undefined,
@@ -533,14 +549,7 @@ export function ChatInterface({
   };
 
   const togglePlatform = (p: Platform) => {
-    setSelectedPlatforms((prev) => {
-      if (prev.includes(p)) {
-        if (prev.length === 1) return prev;
-        return prev.filter((item) => item !== p);
-      } else {
-        return [...prev, p];
-      }
-    });
+    setSelectedPlatforms([p]);
   };
 
   const toggleIdeaSelection = (id: string) => {
@@ -686,7 +695,9 @@ export function ChatInterface({
       const extractedIdeas = extractIdeasFromContent(
         fullContent,
         selectedPlatforms[0] || 'INSTAGRAM',
-        lastUserPromptRef.current
+        lastUserPromptRef.current,
+        latestSources,
+        latestQuery
       );
       const cleaned = cleanAssistantContent(fullContent);
 
@@ -719,7 +730,9 @@ export function ChatInterface({
         const extracted = extractIdeasFromContent(
           fullContent,
           selectedPlatforms[0] || 'INSTAGRAM',
-          lastUserPromptRef.current
+          lastUserPromptRef.current,
+          latestSources,
+          latestQuery
         );
         const stoppedMessage: ChatMessageItem = {
           id: `assistant-${Date.now()}`,
@@ -824,7 +837,13 @@ export function ChatInterface({
           id: 'draft_llm',
           label: `Writing drafts for ${targetIdeas.length} selected idea${targetIdeas.length > 1 ? 's' : ''}`,
           status: 'running',
-          detail: 'Generating hooks & slide outlines',
+          detail: 'Generating platform-native copy & slide outlines',
+        },
+        {
+          id: 'draft_critique',
+          label: 'Fact-checking & critiquing draft against sources',
+          status: 'running',
+          detail: 'Verifying claims & auto-fixing high-risk flags',
         },
         {
           id: 'draft_slides',
@@ -1214,7 +1233,7 @@ export function ChatInterface({
                                           {(() => {
                                             const effectiveFormat =
                                               ideaFormatOverrides[idea.id] ||
-                                              normalizeIdeaFormat(idea.suggestedFormat);
+                                              normalizeIdeaFormat(idea.suggestedFormat, idea.platform);
                                             const badgeClass =
                                               effectiveFormat === 'video'
                                                 ? 'border-primary bg-primary/10 text-primary'
@@ -1224,13 +1243,21 @@ export function ChatInterface({
                                                 ? 'Reel'
                                                 : effectiveFormat === 'single-image'
                                                   ? 'Single Image'
-                                                  : 'Carousel';
+                                                  : effectiveFormat === 'text'
+                                                    ? 'Text Post'
+                                                    : effectiveFormat === 'pin'
+                                                      ? 'Pin (2:3)'
+                                                      : 'Carousel';
                                             const countMeta =
                                               effectiveFormat === 'video'
                                                 ? 'Short video'
                                                 : effectiveFormat === 'single-image'
                                                   ? '1 image'
-                                                  : `${idea.keyPoints?.length || 5} slides`;
+                                                  : effectiveFormat === 'text'
+                                                    ? 'Copy only'
+                                                    : effectiveFormat === 'pin'
+                                                      ? '1 vertical graphic'
+                                                      : `${idea.keyPoints?.length || 5} slides`;
                                             return (
                                               <>
                                                 <span
@@ -1243,6 +1270,10 @@ export function ChatInterface({
                                                     <Film className="h-3 w-3" />
                                                   ) : effectiveFormat === 'single-image' ? (
                                                     <ImageIcon className="h-3 w-3" />
+                                                  ) : effectiveFormat === 'text' ? (
+                                                    <FileText className="h-3 w-3" />
+                                                  ) : effectiveFormat === 'pin' ? (
+                                                    <Pin className="h-3 w-3" />
                                                   ) : (
                                                     <Layers className="h-3 w-3" />
                                                   )}
@@ -1259,16 +1290,16 @@ export function ChatInterface({
                                           )}
                                         </div>
 
-                                        {!isUsed && (
+                                        {!isUsed && getFormatOptionsForPlatform(idea.platform).length > 1 && (
                                           <div
                                             role="group"
                                             aria-label={`Format for ${idea.title}`}
                                             className="inline-flex items-center border border-border bg-background"
                                           >
-                                            {IDEA_FORMAT_OPTIONS.map((opt) => {
+                                            {getFormatOptionsForPlatform(idea.platform).map((opt) => {
                                               const effectiveFormat =
                                                 ideaFormatOverrides[idea.id] ||
-                                                normalizeIdeaFormat(idea.suggestedFormat);
+                                                normalizeIdeaFormat(idea.suggestedFormat, idea.platform);
                                               const isCurrent = effectiveFormat === opt.value;
                                               return (
                                                 <button
@@ -1474,7 +1505,7 @@ export function ChatInterface({
                 Channels
               </span>
               <span className="font-mono text-[11px] uppercase tracking-[0.08em] text-muted-foreground font-bold select-none">
-                {selectedPlatforms.length} on
+                Target: {platformDisplayNames[selectedPlatforms[0] || 'INSTAGRAM']}
               </span>
             </div>
 
@@ -1499,7 +1530,7 @@ export function ChatInterface({
                 ] as const
               ).map((item) => {
                 const isConnected = effectiveConnected.includes(item.id);
-                const isOn = selectedPlatforms.includes(item.id);
+                const isOn = selectedPlatforms[0] === item.id;
 
                 return (
                   <div key={item.id} className="flex items-center justify-between gap-2 py-[5px]">
@@ -1511,15 +1542,14 @@ export function ChatInterface({
                         <span className="font-sans font-bold text-[14.5px] leading-tight text-foreground truncate">
                           {item.name}
                         </span>
-                        {isConnected ? (
-                          <span className="font-mono text-[11px] leading-tight text-[var(--ok)] font-medium">
-                            Connected
-                          </span>
-                        ) : (
-                          <span className="font-mono text-[11px] leading-tight text-muted-foreground">
-                            Not connected
-                          </span>
-                        )}
+                        <span
+                          className={cn(
+                            'font-mono text-[10.5px] leading-tight truncate',
+                            isConnected ? 'text-[var(--ok)] font-medium' : 'text-muted-foreground'
+                          )}
+                        >
+                          {isConnected ? PLATFORM_SPECS[item.id].shortFormatsSummary : 'Not connected'}
+                        </span>
                       </div>
                     </div>
 
@@ -1527,7 +1557,7 @@ export function ChatInterface({
                       <Toggle
                         checked={isOn}
                         onCheckedChange={() => togglePlatform(item.id)}
-                        aria-label={`Toggle ${item.name}`}
+                        aria-label={`Select ${item.name}`}
                       />
                     ) : (
                       <Link

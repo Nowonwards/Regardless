@@ -1,8 +1,9 @@
 import { tool } from '@langchain/core/tools';
 import { z } from 'zod';
 import { tavily } from '@tavily/core';
+import type { GroundingSource } from '@/types';
 
-export interface TavilySearchItem {
+export interface TavilySearchItem extends GroundingSource {
   title: string;
   url: string;
   content: string;
@@ -87,6 +88,7 @@ export async function executeTavilySearch(
     topic?: 'general' | 'news';
     maxResults?: number;
     searchDepth?: 'basic' | 'advanced';
+    days?: number;
   }
 ): Promise<TavilySearchResult> {
   const apiKey = process.env.TAVILY_API_KEY;
@@ -104,12 +106,23 @@ export async function executeTavilySearch(
 
   const client = tavily({ apiKey });
 
-  const searchResponse = await client.search(query, {
+  const searchOptions: {
+    topic: 'general' | 'news';
+    searchDepth: 'basic' | 'advanced';
+    maxResults: number;
+    includeAnswer: boolean;
+    days?: number;
+  } = {
     topic: options?.topic || 'news',
     searchDepth: options?.searchDepth || 'basic',
     maxResults: options?.maxResults || 5,
     includeAnswer: true,
-  });
+  };
+  if (typeof options?.days === 'number' && Number.isFinite(options.days) && options.days >= 1) {
+    searchOptions.days = Math.min(365, Math.max(1, Math.round(options.days)));
+  }
+
+  const searchResponse = await client.search(query, searchOptions);
 
   const formattedResult: TavilySearchResult = {
     query,
@@ -129,6 +142,36 @@ export async function executeTavilySearch(
   }
 
   return formattedResult;
+}
+
+/**
+ * Formats an array of GroundingSource items into a numbered markdown block
+ * for injection into draft generation and fact-checking prompts.
+ */
+export function formatGroundingSourcesForPrompt(
+  sources: GroundingSource[],
+  query?: string
+): string {
+  if (!Array.isArray(sources) || sources.length === 0) {
+    return 'No verified search results provided.';
+  }
+
+  const header = query
+    ? `### Verified Grounding Sources (Query: "${query}")`
+    : '### Verified Grounding Sources';
+
+  const lines = sources.map((item, index) => {
+    const parts = [`${index + 1}. **[${item.title || item.url}](${item.url})**`];
+    if (item.publishedDate) {
+      parts.push(`   *Published:* ${item.publishedDate}`);
+    }
+    if (item.content) {
+      parts.push(`   *Snippet:* ${item.content}`);
+    }
+    return parts.join('\n');
+  });
+
+  return `${header}\n\n${lines.join('\n\n')}`.trim();
 }
 
 /**

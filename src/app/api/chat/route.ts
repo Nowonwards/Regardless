@@ -227,10 +227,22 @@ export async function POST(request: NextRequest) {
                   detail: `Query: "${searchDecision.query}"`,
                 });
 
+                let daysFilter: number | undefined;
+                if (dateRange?.start) {
+                  const startMs = new Date(dateRange.start).getTime();
+                  if (!Number.isNaN(startMs)) {
+                    const diffDays = Math.ceil((Date.now() - startMs) / (1000 * 60 * 60 * 24));
+                    if (diffDays >= 1) {
+                      daysFilter = Math.min(365, diffDays);
+                    }
+                  }
+                }
+
                 let searchResult = await executeTavilySearch(searchDecision.query, {
                   sessionId: session!.id,
                   topic: 'news',
                   maxResults: 5,
+                  days: daysFilter,
                 });
 
                 if (!searchResult.results || searchResult.results.length === 0) {
@@ -238,6 +250,7 @@ export async function POST(request: NextRequest) {
                     sessionId: session!.id,
                     topic: 'general',
                     maxResults: 5,
+                    days: daysFilter,
                   });
                 }
 
@@ -248,6 +261,7 @@ export async function POST(request: NextRequest) {
                       sessionId: session!.id,
                       topic: 'general',
                       maxResults: 5,
+                      days: daysFilter,
                     });
                     if (fallbackResult.results && fallbackResult.results.length > 0) {
                       searchResult = fallbackResult;

@@ -1,4 +1,5 @@
 import {
+  createDraftGenerationPrompt,
   createIdeationPrompt,
   formatChatTitle,
   IDEATION_SYSTEM_PROMPT,
@@ -79,5 +80,45 @@ describe('Ideation Prompts & Search Grounding', () => {
     expect(reelMessages[reelMessages.length - 1].content).not.toContain(
       'Format Constraint (MANDATORY)'
     );
+  });
+
+  it('injects platform-native format rules for LinkedIn and Pinterest ideation', () => {
+    const liPrompt = createIdeationPrompt('API scaling lessons', [], ['LINKEDIN']);
+    const pinPrompt = createIdeationPrompt('SQL indexing cheat sheet', [], ['PINTEREST']);
+
+    expect(liPrompt[liPrompt.length - 1].content).toContain('Platform-Native Format Rules (MANDATORY)');
+    expect(liPrompt[liPrompt.length - 1].content).toContain('never "reel" or "video"');
+    expect(pinPrompt[pinPrompt.length - 1].content).toContain('Set "suggestedFormat" to ONLY "pin"');
+  });
+
+  it('injects verified Tavily sources and original prompt into draft generation prompt', () => {
+    const draftPrompt = createDraftGenerationPrompt(
+      {
+        title: 'Release Breakdown',
+        description: 'Key metrics from the release',
+        platform: 'LINKEDIN',
+        content: {
+          hook: 'What actually changed',
+          sources: [
+            {
+              title: 'Official Docs',
+              url: 'https://example.com/docs',
+              content: 'Throughput increased by 2.4x in benchmarks.',
+              publishedDate: '2026-12-10',
+            },
+          ],
+          sourcePrompt: 'Write a LinkedIn post on the new release benchmarks',
+        },
+      },
+      'LINKEDIN',
+      'text'
+    );
+
+    expect(draftPrompt[0].content).toContain('FORMAT: TEXT-ONLY POST');
+    expect(draftPrompt[0].content).toContain('slides array MUST be empty');
+    expect(draftPrompt[1].content).toContain('Verified Grounding Sources');
+    expect(draftPrompt[1].content).toContain('Throughput increased by 2.4x');
+    expect(draftPrompt[1].content).toContain('https://example.com/docs');
+    expect(draftPrompt[1].content).toContain('Original User Prompt: "Write a LinkedIn post on the new release benchmarks"');
   });
 });

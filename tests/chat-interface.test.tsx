@@ -634,5 +634,52 @@ describe('ChatInterface Component', () => {
       expect(draftedReelIdea.suggestedFormat).toBe('carousel');
     });
   });
+
+  it('shows platform-native format switchers (LinkedIn Text/Image/Carousel and Pinterest Pin badge)', () => {
+    const platformIdeas = [
+      {
+        id: 'idea-li',
+        title: 'Engineering Tradeoffs Note',
+        description: 'LinkedIn text post',
+        hook: 'Why we reverted microservices',
+        angle: 'Lessons learned',
+        keyPoints: ['Latency', 'Ops cost'],
+        suggestedFormat: 'text' as const,
+        hashtags: ['#engineering'],
+        platform: 'LINKEDIN' as const,
+      },
+      {
+        id: 'idea-pin',
+        title: 'Caching Cheat Sheet Pin',
+        description: 'Vertical pin guide',
+        hook: 'Save this Redis guide',
+        angle: 'Reference chart',
+        keyPoints: ['TTL', 'LRU'],
+        suggestedFormat: 'pin' as const,
+        hashtags: ['#redis'],
+        platform: 'PINTEREST' as const,
+      },
+    ];
+
+    render(
+      <ChatInterface
+        sessionId="new"
+        platforms={['LINKEDIN']}
+        connectedPlatforms={['LINKEDIN', 'PINTEREST']}
+        sessions={[]}
+        injectedIdeas={platformIdeas}
+      />
+    );
+
+    // LinkedIn offers Text Post, Image (16:9), Carousel (no Reel)
+    const liGroup = screen.getByRole('group', { name: /format for engineering tradeoffs note/i });
+    const liButtons = Array.from(liGroup.querySelectorAll('button')).map((b) => b.textContent?.trim());
+    expect(liButtons).toEqual(['Text Post', 'Image (16:9)', 'Carousel']);
+    expect(screen.getByText('Copy only')).toBeInTheDocument();
+
+    // Pinterest renders Pin (2:3) badge without a multi-format toggle
+    expect(screen.getByText('Pin (2:3)')).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: /format for caching cheat sheet pin/i })).not.toBeInTheDocument();
+  });
 });
 

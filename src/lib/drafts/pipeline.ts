@@ -28,7 +28,9 @@ import { mapWithConcurrency } from '@/lib/async-utils';
 import { assetExists, mirrorRemoteAssetToStorage, saveAssetFile } from '@/lib/storage/local-storage';
 import { hasConnectedCloudStorage } from '@/lib/storage/provider';
 import { enqueueReelRenderJob } from '@/lib/video/reel-queue';
-import { Platform, PostContent, PostFormat, AssetState } from '@/types';
+import { enforcePlatformFormat } from '@/lib/platform-specs';
+import { critiqueAndAutoReviseDraft } from '@/lib/agents/critic';
+import { Platform, PostContent, PostFormat, AssetState, GroundingSource } from '@/types';
 import { Prisma } from '@prisma/client';
 
 export interface IdeaInput {
@@ -40,13 +42,7 @@ export interface IdeaInput {
 }
 
 export function normalizeFormat(formatStr?: string, platform?: Platform): PostFormat {
-  if (!formatStr) return platform === 'PINTEREST' ? 'pin' : 'carousel';
-  const lower = String(formatStr).toLowerCase().replace(/_/g, '-');
-  if (lower.includes('single') || lower === 'image') return 'single-image';
-  if (lower.includes('reel') || lower.includes('video') || lower.includes('short')) return 'video';
-  if (lower.includes('pin')) return 'pin';
-  if (lower.includes('text')) return 'text';
-  return 'carousel';
+  return enforcePlatformFormat(formatStr, platform);
 }
 
 export function parseGeneratedDraft(
@@ -65,16 +61,28 @@ export function parseGeneratedDraft(
 ): PostContent {
   const isSingle = targetFormat === 'single-image';
   const isReel = targetFormat === 'video';
+  const isTextOnly = targetFormat === 'text';
+  const isPin = targetFormat === 'pin';
   const ideaDirection = (idea.content?.creativeDirection as Partial<CreativeDirection> | undefined) || undefined;
+  const ideaSources = Array.isArray(idea.content?.sources)
+    ? (idea.content.sources as GroundingSource[])
+    : undefined;
+  const ideaSourcePrompt =
+    typeof idea.content?.sourcePrompt === 'string' && idea.content.sourcePrompt.trim()
+      ? idea.content.sourcePrompt.trim()
+      : undefined;
 
   try {
     const jsonMatch = response.match(/```(?:json)?\s*([\s\S]*?)\s*```/) || [null, response];
     const raw = (jsonMatch[1] || response).trim();
     const parsed = JSON.parse(raw);
-    if (parsed.slides && Array.isArray(parsed.slides) && parsed.slides.length > 0) {
-      let rawSlides = parsed.slides;
-      if (isSingle || isReel) {
-        rawSlides = [rawSlides[0]];
+    const hasCaptionOnlyText = isTextOnly && typeof parsed.caption === 'string' && parsed.caption.trim().length > 0;
+    if (hasCaptionOnlyText || (parsed.slides && Array.isArray(parsed.slides) && parsed.slides.length > 0)) {
+      let rawSlides = Array.isArray(parsed.slides) ? parsed.slides : [];
+      if (isTextOnly) {
+        rawSlides = [];
+      } else if (isSingle || isReel || isPin) {
+        rawSlides = rawSlides.length > 0 ? [rawSlides[0]] : [];
       }
 
       const validLayouts = new Set<SlideLayoutArchetype>(SLIDE_LAYOUTS);
@@ -140,12 +148,16 @@ export function parseGeneratedDraft(
           Array.isArray(parsed.hashtags) && parsed.hashtags.length > 0
             ? parsed.hashtags
             : idea.hashtags || ['#insights', '#guide'],
-        altTexts: Array.isArray(parsed.altTexts)
-          ? parsed.altTexts
-          : [slides[0]?.headline || idea.title],
+        altTexts: isTextOnly
+          ? []
+          : Array.isArray(parsed.altTexts)
+            ? parsed.altTexts
+            : [slides[0]?.headline || idea.title],
         format: targetFormat,
         reel: isReel ? reelPayload : undefined,
         creativeDirection: parsedDirection,
+        ...(ideaSources && ideaSources.length > 0 ? { sources: ideaSources } : {}),
+        ...(ideaSourcePrompt ? { sourcePrompt: ideaSourcePrompt } : {}),
       };
     }
   } catch {
@@ -163,6 +175,48 @@ export function parseGeneratedDraft(
     ideaDirection,
     ideaDirection?.userOverrides
   );
+
+  if (isTextOnly) {
+    return {
+      slides: [],
+      caption: `${idea.title}\n\n${idea.description || idea.hook || ''}${
+        keyPoints.length > 0 ? `\n\n${keyPoints.map((k) => `• ${k}`).join('\n')}` : ''
+      }\n\n${(idea.hashtags || ['#tech', '#insights', '#engineering']).slice(0, 5).join(' ')}`,
+      hashtags: (idea.hashtags || ['#tech', '#insights', '#engineering']).slice(0, 5),
+      altTexts: [],
+      format: 'text',
+      creativeDirection: fallbackDirection,
+      ...(ideaSources && ideaSources.length > 0 ? { sources: ideaSources } : {}),
+      ...(ideaSourcePrompt ? { sourcePrompt: ideaSourcePrompt } : {}),
+    };
+  }
+
+  if (isPin) {
+    const pinTitle = idea.title.slice(0, 100);
+    const slides = [
+      {
+        id: 'slide-1',
+        type: 'mixed' as const,
+        imagePrompt: `Vertical 2:3 Pinterest infographic visual illustrating "${pinTitle}"`,
+        headline: pinTitle,
+        body: idea.description || idea.hook || keyPoints.join(' • '),
+        text: pinTitle,
+        order: 1,
+      },
+    ];
+    return {
+      slides,
+      caption: `${pinTitle}\n\n${idea.description || ''}\n\n${keyPoints
+        .map((k) => `• ${k}`)
+        .join('\n')}`.slice(0, 800),
+      hashtags: (idea.hashtags || ['#guide', '#tips']).slice(0, 5),
+      altTexts: [pinTitle],
+      format: 'pin',
+      creativeDirection: fallbackDirection,
+      ...(ideaSources && ideaSources.length > 0 ? { sources: ideaSources } : {}),
+      ...(ideaSourcePrompt ? { sourcePrompt: ideaSourcePrompt } : {}),
+    };
+  }
 
   if (isSingle) {
     const slides = [
@@ -264,6 +318,11 @@ export async function generateDraftTextStage(
 ): Promise<PostContent> {
   const ideaContent = ideaObj.content || {};
   const ideaDirection = (ideaContent.creativeDirection as Partial<CreativeDirection> | undefined) || undefined;
+  const sources = Array.isArray(ideaContent.sources)
+    ? (ideaContent.sources as GroundingSource[])
+    : [];
+  const sourcePrompt =
+    typeof ideaContent.sourcePrompt === 'string' ? ideaContent.sourcePrompt : undefined;
   const prompt = createDraftGenerationPrompt(
     {
       title: ideaObj.title,
@@ -273,7 +332,9 @@ export async function generateDraftTextStage(
     },
     platform,
     targetFormat,
-    ideaDirection
+    ideaDirection,
+    sources,
+    sourcePrompt
   );
 
   try {
@@ -283,10 +344,64 @@ export async function generateDraftTextStage(
       temperature: 0.7,
     });
 
-    return parseGeneratedDraft(rawText || '', ideaObj, platform, targetFormat);
+    const parsed = parseGeneratedDraft(rawText || '', ideaObj, platform, targetFormat);
+    if (sources.length > 0 && !parsed.sources) {
+      parsed.sources = sources;
+    }
+    if (sourcePrompt && !parsed.sourcePrompt) {
+      parsed.sourcePrompt = sourcePrompt;
+    }
+    return parsed;
   } catch (genError) {
     console.warn('Draft generation LLM call failed, using structured fallback:', genError);
-    return parseGeneratedDraft('', ideaObj, platform, targetFormat);
+    const fallback = parseGeneratedDraft('', ideaObj, platform, targetFormat);
+    if (sources.length > 0 && !fallback.sources) {
+      fallback.sources = sources;
+    }
+    if (sourcePrompt && !fallback.sourcePrompt) {
+      fallback.sourcePrompt = sourcePrompt;
+    }
+    return fallback;
+  }
+}
+
+/**
+ * Stage (b2): Fact-checks & critiques the text draft against the original prompt and
+ * verified Tavily sources (plus optional targeted verification searches), auto-revising
+ * once if high-risk/contradicted claims are caught BEFORE rendering images or reels.
+ */
+export async function runDraftCritiqueStage(
+  draftContent: PostContent,
+  ideaObj: { title: string; content?: Record<string, unknown> },
+  platform: Platform,
+  aiCreds: ResolvedAiCredentials,
+  userId: string
+): Promise<PostContent> {
+  try {
+    const existingSources = Array.isArray(draftContent.sources) && draftContent.sources.length > 0
+      ? draftContent.sources
+      : Array.isArray(ideaObj.content?.sources)
+        ? (ideaObj.content.sources as GroundingSource[])
+        : [];
+    const userPrompt =
+      draftContent.sourcePrompt ||
+      (typeof ideaObj.content?.sourcePrompt === 'string'
+        ? ideaObj.content.sourcePrompt
+        : undefined);
+
+    const { content } = await critiqueAndAutoReviseDraft({
+      title: ideaObj.title,
+      content: draftContent,
+      platform,
+      userPrompt,
+      existingSources,
+      aiCreds,
+      userId,
+    });
+    return content;
+  } catch (err) {
+    console.warn('[Drafts] Critique stage skipped due to error:', err);
+    return draftContent;
   }
 }
 

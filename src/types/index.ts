@@ -69,10 +69,53 @@ export const PLATFORM_CONFIGS: Record<Platform, PlatformConfig> = {
     color: 'hsl(var(--linkedin))',
     lightColor: 'hsl(var(--linkedin-light))',
     icon: 'linkedin',
-    maxSlides: 1,
-    formats: ['single-image', 'text'],
+    maxSlides: 10,
+    formats: ['text', 'single-image', 'carousel'],
   },
 };
+
+export interface GroundingSource {
+  title: string;
+  url: string;
+  content: string;
+  score?: number;
+  publishedDate?: string;
+}
+
+export type ClaimStatus = 'VERIFIED' | 'UNSUPPORTED' | 'CONTRADICTED';
+export type CritiqueVerdict = 'PASS' | 'NEEDS_REVISION' | 'HIGH_RISK';
+
+export interface CritiqueClaim {
+  claim: string;
+  location: string;
+  status: ClaimStatus;
+  sourceUrl?: string | null;
+  note: string;
+}
+
+export interface CritiqueIssue {
+  severity: 'high' | 'medium' | 'low';
+  category: 'accuracy' | 'relevance' | 'grounding' | 'platform_fit';
+  location: string;
+  message: string;
+  suggestion: string;
+}
+
+export interface PostCritique {
+  overallScore: number;
+  factualAccuracy: number;
+  promptRelevance: number;
+  sourceGrounding: number;
+  platformFit: number;
+  verdict: CritiqueVerdict;
+  summary: string;
+  claims: CritiqueClaim[];
+  issues: CritiqueIssue[];
+  verifiedSources: GroundingSource[];
+  extraVerificationQueries?: string[];
+  autoRevised?: boolean;
+  checkedAt: string;
+}
 
 export interface IdeaContent {
   id: string;
@@ -87,6 +130,9 @@ export interface IdeaContent {
   cta?: string;
   targetAudience?: string;
   creativeDirection?: CreativeDirection;
+  sources?: GroundingSource[];
+  searchQuery?: string;
+  sourcePrompt?: string;
   createdAt?: string | Date;
   sessionId?: string | null;
   sessionTitle?: string | null;
@@ -205,6 +251,9 @@ export interface PostContent {
   reel?: ReelData;
   creativeDirection?: CreativeDirection;
   assetStatus?: PostAssetStatus;
+  sources?: GroundingSource[];
+  sourcePrompt?: string;
+  critique?: PostCritique;
 }
 
 export interface SlideBentoItem {

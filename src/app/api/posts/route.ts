@@ -5,6 +5,7 @@ import { Platform, PostStatus, PostContent, Slide } from '@/types';
 import { Prisma } from '@prisma/client';
 import { createNotification } from '@/lib/notifications';
 import { publishToPlatform } from '@/lib/composio';
+import { enforcePlatformFormat } from '@/lib/platform-specs';
 
 export async function POST(request: NextRequest) {
   try {
@@ -33,40 +34,48 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const formattedSlides: Slide[] = Array.isArray(slides) && slides.length > 0
-      ? slides.map((s: any, idx: number): Slide => ({
-          id: s.id || `slide-${idx + 1}`,
-          type: (s.type === 'image' || s.type === 'text' || s.type === 'mixed') ? s.type : 'mixed',
-          imagePrompt: s.imagePrompt || '',
-          imageUrl: s.imageUrl || undefined,
-          text: s.text || s.body || '',
-          headline: s.headline || `Slide ${idx + 1}`,
-          body: s.body || s.text || '',
-          order: idx + 1,
-        }))
-      : [
-          {
-            id: 'slide-1',
-            type: 'mixed',
-            headline: title,
-            body: caption || '',
-            order: 1,
-          },
-        ];
+    const targetPlatform = platform as Platform;
+    const resolvedFormat = enforcePlatformFormat(
+      body.format || (Array.isArray(slides) && slides.length > 1 ? 'carousel' : undefined),
+      targetPlatform
+    );
+    const isTextOnly = resolvedFormat === 'text';
+
+    const formattedSlides: Slide[] = isTextOnly
+      ? []
+      : Array.isArray(slides) && slides.length > 0
+        ? slides.map((s: any, idx: number): Slide => ({
+            id: s.id || `slide-${idx + 1}`,
+            type: (s.type === 'image' || s.type === 'text' || s.type === 'mixed') ? s.type : 'mixed',
+            imagePrompt: s.imagePrompt || '',
+            imageUrl: s.imageUrl || undefined,
+            text: s.text || s.body || '',
+            headline: s.headline || `Slide ${idx + 1}`,
+            body: s.body || s.text || '',
+            order: idx + 1,
+          }))
+        : [
+            {
+              id: 'slide-1',
+              type: 'mixed',
+              headline: title,
+              body: caption || '',
+              order: 1,
+            },
+          ];
+
+    const resolvedAltTexts = isTextOnly
+      ? []
+      : Array.isArray(body.altTexts) && body.altTexts.length > 0
+        ? body.altTexts.map((a: unknown) => String(a || '').slice(0, 500))
+        : formattedSlides.map((s, idx) => s.headline || `Slide ${idx + 1}`);
 
     const postContent: PostContent = {
       slides: formattedSlides,
       caption: caption || title,
       hashtags: Array.isArray(hashtags) ? hashtags : [],
-      altTexts: formattedSlides.map((s, idx) => s.headline || `Slide ${idx + 1}`),
-      format:
-        body.format === 'text'
-          ? 'text'
-          : formattedSlides.length > 1
-          ? 'carousel'
-          : platform === 'PINTEREST'
-          ? 'pin'
-          : 'single-image',
+      altTexts: resolvedAltTexts,
+      format: resolvedFormat,
     };
 
     let status: PostStatus = 'APPROVED';

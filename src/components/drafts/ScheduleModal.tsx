@@ -1,8 +1,16 @@
 'use client';
 
-import { useState } from 'react';
-import { format, addDays, setHours, setMinutes, isPast } from 'date-fns';
-import { Calendar as CalendarIcon, Clock, Sparkles, X, Check, ArrowRight, AlertTriangle } from 'lucide-react';
+import { useState, useEffect, useMemo } from 'react';
+import {
+  format,
+  addDays,
+  setHours,
+  setMinutes,
+  isPast,
+  startOfDay,
+  formatDistanceToNowStrict,
+} from 'date-fns';
+import { Calendar as CalendarIcon, Clock, Sparkles, X, Check, AlertTriangle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Calendar } from '@/components/ui/calendar';
@@ -33,6 +41,34 @@ const TIME_PRESETS = [
   { label: '8:00 PM', hour: '8', minute: '00', period: 'PM' as const },
 ];
 
+type QuickPresetId = '15m' | '1h' | 'tom9' | 'tom18' | 'd2' | 'd3' | null;
+
+const QUICK_PRESETS: Array<{ id: Exclude<QuickPresetId, null>; label: string; sub: string }> = [
+  { id: '15m', label: 'In 15 min', sub: 'Quick publish' },
+  { id: '1h', label: 'In 1 hour', sub: 'Later today' },
+  { id: 'tom9', label: 'Tomorrow', sub: '9:00 AM' },
+  { id: 'tom18', label: 'Tomorrow', sub: '6:00 PM' },
+  { id: 'd2', label: 'In 2 days', sub: '11:30 AM' },
+  { id: 'd3', label: 'In 3 days', sub: '3:00 PM' },
+];
+
+const PLATFORM_BADGE_CLASSES: Record<Platform, string> = {
+  INSTAGRAM: 'badge-instagram',
+  PINTEREST: 'badge-pinterest',
+  LINKEDIN: 'badge-linkedin',
+};
+
+function getLocalTimezoneLabel(): string {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const shortPart = new Intl.DateTimeFormat(undefined, { timeZoneName: 'short' })
+      .formatToParts(new Date())
+      .find((p) => p.type === 'timeZoneName')?.value;
+    return shortPart || tz || 'Local time';
+  } catch {
+    return 'Local time';
+  }
+}
 
 export function ScheduleModal({
   open,
@@ -47,23 +83,33 @@ export function ScheduleModal({
       const parsed = new Date(initialDate);
       if (!isNaN(parsed.getTime()) && !isPast(parsed)) return parsed;
     }
-    // Default to tomorrow at 10:00 AM
     return setMinutes(setHours(addDays(new Date(), 1), 10), 0);
   };
 
-  const [selectedDay, setSelectedDay] = useState<Date | undefined>(getDefaultDate());
+  const [selectedDay, setSelectedDay] = useState<Date | undefined>(() => getDefaultDate());
   const [selectedHour, setSelectedHour] = useState<string>(() => {
     const d = getDefaultDate();
     const h = d.getHours();
     return h === 0 ? '12' : h > 12 ? String(h - 12) : String(h);
   });
-  const [selectedMinute, setSelectedMinute] = useState<string>(() => {
-    const m = getDefaultDate().getMinutes();
-    return String(m).padStart(2, '0');
-  });
-  const [selectedPeriod, setSelectedPeriod] = useState<'AM' | 'PM'>(() => {
-    return getDefaultDate().getHours() >= 12 ? 'PM' : 'AM';
-  });
+  const [selectedMinute, setSelectedMinute] = useState<string>(() =>
+    String(getDefaultDate().getMinutes()).padStart(2, '0')
+  );
+  const [selectedPeriod, setSelectedPeriod] = useState<'AM' | 'PM'>(() =>
+    getDefaultDate().getHours() >= 12 ? 'PM' : 'AM'
+  );
+  const [activePreset, setActivePreset] = useState<QuickPresetId>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
+  const timezoneLabel = useMemo(() => getLocalTimezoneLabel(), []);
 
   if (!open) return null;
 
@@ -73,23 +119,18 @@ export function ScheduleModal({
     if (selectedPeriod === 'PM' && hour < 12) hour += 12;
     if (selectedPeriod === 'AM' && hour === 12) hour = 0;
     const minute = parseInt(selectedMinute, 10) || 0;
-    return setMinutes(setHours(base, hour), minute);
+    const result = new Date(base);
+    result.setSeconds(0, 0);
+    return setMinutes(setHours(result, hour), minute);
   };
 
   const targetDate = calculateTargetDate();
   const isTargetInPast = isPast(targetDate);
+  const relativeText = !isTargetInPast
+    ? `Publishes in ${formatDistanceToNowStrict(targetDate)}`
+    : null;
 
-  const applyQuickPreset = (daysFromNow: number, hour24: number, min: number) => {
-    const target = setMinutes(setHours(addDays(new Date(), daysFromNow), hour24), min);
-    setSelectedDay(target);
-    const h = target.getHours();
-    setSelectedHour(h === 0 ? '12' : h > 12 ? String(h - 12) : String(h));
-    setSelectedMinute(String(min).padStart(2, '0'));
-    setSelectedPeriod(h >= 12 ? 'PM' : 'AM');
-  };
-
-  const applyQuickOffsetMinutes = (minutesFromNow: number) => {
-    const target = new Date(Date.now() + minutesFromNow * 60 * 1000);
+  const syncFromDate = (target: Date) => {
     setSelectedDay(target);
     const h = target.getHours();
     setSelectedHour(h === 0 ? '12' : h > 12 ? String(h - 12) : String(h));
@@ -97,14 +138,27 @@ export function ScheduleModal({
     setSelectedPeriod(h >= 12 ? 'PM' : 'AM');
   };
 
+  const handleQuickPreset = (id: Exclude<QuickPresetId, null>) => {
+    setActivePreset(id);
+    if (id === '15m') {
+      syncFromDate(new Date(Date.now() + 15 * 60 * 1000));
+    } else if (id === '1h') {
+      syncFromDate(new Date(Date.now() + 60 * 60 * 1000));
+    } else if (id === 'tom9') {
+      syncFromDate(setMinutes(setHours(addDays(new Date(), 1), 9), 0));
+    } else if (id === 'tom18') {
+      syncFromDate(setMinutes(setHours(addDays(new Date(), 1), 18), 0));
+    } else if (id === 'd2') {
+      syncFromDate(setMinutes(setHours(addDays(new Date(), 2), 11), 30));
+    } else if (id === 'd3') {
+      syncFromDate(setMinutes(setHours(addDays(new Date(), 3), 15), 0));
+    }
+  };
+
   const adjustMinutes = (delta: number) => {
+    setActivePreset(null);
     const current = calculateTargetDate();
-    const adjusted = new Date(current.getTime() + delta * 60 * 1000);
-    setSelectedDay(adjusted);
-    const h = adjusted.getHours();
-    setSelectedHour(h === 0 ? '12' : h > 12 ? String(h - 12) : String(h));
-    setSelectedMinute(String(adjusted.getMinutes()).padStart(2, '0'));
-    setSelectedPeriod(h >= 12 ? 'PM' : 'AM');
+    syncFromDate(new Date(current.getTime() + delta * 60 * 1000));
   };
 
   const handleConfirm = () => {
@@ -118,149 +172,143 @@ export function ScheduleModal({
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
+      aria-labelledby="schedule-modal-title"
     >
       {/* Backdrop */}
-      <div className="fixed inset-0 bg-black/70 transition-opacity" onClick={onClose} />
+      <div
+        className="fixed inset-0 bg-black/70 backdrop-blur-[1px] transition-opacity"
+        onClick={onClose}
+      />
 
       {/* Modal Container */}
-      <div className="relative z-10 w-full max-w-2xl rounded-none border border-border bg-card p-6 space-y-6 shadow-[4px_4px_0_0_var(--border)] animate-in fade-in duration-100">
+      <div className="relative z-10 w-full max-w-[680px] max-h-[92vh] overflow-y-auto rounded-none border-2 border-border bg-card p-5 sm:p-6 space-y-5 shadow-[6px_6px_0_0_var(--border)] animate-in fade-in duration-100">
         {/* Header */}
-        <div className="flex items-start justify-between gap-4 border-b border-border pb-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <div className="p-1.5 rounded-none border border-border bg-surface text-foreground dark:text-primary">
+        <div className="flex items-start justify-between gap-4 border-b-2 border-border pb-4">
+          <div className="space-y-1 min-w-0">
+            <div className="flex items-center flex-wrap gap-2">
+              <div className="p-1.5 rounded-none border-2 border-border bg-surface text-foreground">
                 <CalendarIcon className="h-4 w-4" />
               </div>
-              <h3 className="font-display text-base font-bold text-foreground">Schedule Post</h3>
+              <h3
+                id="schedule-modal-title"
+                className="font-display text-lg font-extrabold tracking-tight text-foreground"
+              >
+                Schedule Post
+              </h3>
               <Badge
                 variant="outline"
-                className="text-xs font-mono font-bold uppercase tracking-wider rounded-none border"
+                className={cn(
+                  'text-[10px] font-mono font-bold uppercase tracking-wider rounded-none border',
+                  PLATFORM_BADGE_CLASSES[platform]
+                )}
               >
                 {platform}
               </Badge>
             </div>
-            <p className="text-xs font-mono text-muted-foreground line-clamp-1">{postTitle}</p>
+            <p className="text-xs text-muted-foreground line-clamp-1 font-sans">{postTitle}</p>
           </div>
 
-          <Button
-            variant="ghost"
-            size="icon"
+          <button
+            type="button"
             onClick={onClose}
-            className="h-8 w-8 rounded-none border border-border text-muted-foreground hover:text-foreground"
+            aria-label="Close schedule modal"
+            className="h-8 w-8 shrink-0 inline-flex items-center justify-center border-2 border-border bg-surface text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
           >
             <X className="h-4 w-4" />
-          </Button>
+          </button>
         </div>
 
-        {/* Quick Presets */}
+        {/* Quick Scheduling Presets (clean 3-col grid, no heavy shadows) */}
         <div className="space-y-2">
-          <label className="text-xs font-mono font-bold text-muted-foreground uppercase tracking-wider flex items-center gap-1.5">
-            <Sparkles className="h-3 w-3 text-foreground dark:text-primary" />
-            Quick Scheduling Presets
-          </label>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => applyQuickOffsetMinutes(15)}
-              className="h-8 text-xs font-mono rounded-none border border-border bg-surface hover:bg-muted"
-            >
-              In 15 Min
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => applyQuickOffsetMinutes(60)}
-              className="h-8 text-xs font-mono rounded-none border border-border bg-surface hover:bg-muted"
-            >
-              In 1 Hour
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => applyQuickPreset(1, 9, 0)}
-              className="h-8 text-xs font-mono rounded-none border border-border bg-surface hover:bg-muted"
-            >
-              Tomorrow 9:00 AM
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => applyQuickPreset(1, 18, 0)}
-              className="h-8 text-xs font-mono rounded-none border border-border bg-surface hover:bg-muted"
-            >
-              Tomorrow 6:00 PM
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => applyQuickPreset(2, 11, 30)}
-              className="h-8 text-xs font-mono rounded-none border border-border bg-surface hover:bg-muted"
-            >
-              In 2 Days (11:30 AM)
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => applyQuickPreset(3, 15, 0)}
-              className="h-8 text-xs font-mono rounded-none border border-border bg-surface hover:bg-muted"
-            >
-              In 3 Days (3:00 PM)
-            </Button>
+          <div className="flex items-center justify-between">
+            <label className="text-[11px] font-mono font-bold text-muted-foreground uppercase tracking-wider flex items-center gap-1.5">
+              <Sparkles className="h-3.5 w-3.5 text-primary" />
+              Quick Presets
+            </label>
+            <span className="text-[10px] font-mono text-muted-foreground uppercase">
+              {timezoneLabel}
+            </span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            {QUICK_PRESETS.map((preset) => {
+              const isActive = activePreset === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => handleQuickPreset(preset.id)}
+                  className={cn(
+                    'flex items-center justify-between gap-2 px-3 py-2 text-left border-2 transition-colors rounded-none',
+                    isActive
+                      ? 'border-primary bg-primary/10 text-foreground'
+                      : 'border-border bg-surface hover:bg-muted text-foreground'
+                  )}
+                >
+                  <span className="font-mono text-[11px] font-bold uppercase tracking-wide whitespace-nowrap">
+                    {preset.label}
+                  </span>
+                  <span className="font-mono text-[10px] text-muted-foreground whitespace-nowrap">
+                    {preset.sub}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
         {/* Date & Time Picker Layout */}
-        <div className="grid grid-cols-1 md:grid-cols-[auto_1fr] gap-6 items-start">
-          {/* Calendar Day Picker */}
-          <div className="rounded-none border border-border bg-surface p-1 flex justify-center">
+        <div className="grid grid-cols-1 md:grid-cols-[auto_1fr] gap-5 items-start">
+          {/* Calendar Day Picker (single crisp border) */}
+          <div className="rounded-none border-2 border-border bg-card flex justify-center">
             <Calendar
               mode="single"
+              className="border-0 p-3"
               selected={selectedDay}
-              onSelect={(day) => day && setSelectedDay(day)}
-              disabled={{ before: new Date() }}
+              onSelect={(day) => {
+                if (day) {
+                  setActivePreset(null);
+                  setSelectedDay(day);
+                }
+              }}
+              disabled={{ before: startOfDay(new Date()) }}
             />
           </div>
 
-          {/* Time Configuration & Preview Column */}
-          <div className="space-y-5">
+          {/* Time Configuration & Target Confirmation Column */}
+          <div className="space-y-4 min-w-0">
             {/* Time Selectors */}
             <div className="space-y-2.5">
-              <label className="text-xs font-mono font-bold text-muted-foreground uppercase tracking-wider flex items-center gap-1.5">
-                <Clock className="h-3.5 w-3.5 text-foreground dark:text-primary" />
-                Select Publishing Time
+              <label className="text-[11px] font-mono font-bold text-muted-foreground uppercase tracking-wider flex items-center gap-1.5">
+                <Clock className="h-3.5 w-3.5 text-primary" />
+                Publishing Time
               </label>
 
-              <div className="flex items-center gap-2">
-                {/* Hour Select */}
-                <div className="flex-1">
-                  <Select value={selectedHour} onValueChange={setSelectedHour}>
-                    <SelectTrigger
-                      aria-label="Hour"
-                      className="w-full h-10 border border-border bg-background text-xs font-semibold"
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {Array.from({ length: 12 }, (_, i) => String(i + 1)).map((h) => (
-                        <SelectItem key={h} value={h}>
-                          {h.padStart(2, '0')}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
+              <div className="grid grid-cols-[1fr_auto_1fr_auto] items-center gap-2">
+                <Select
+                  value={selectedHour}
+                  onValueChange={(val) => {
+                    setActivePreset(null);
+                    setSelectedHour(val);
+                  }}
+                >
+                  <SelectTrigger
+                    aria-label="Hour"
+                    className="w-full h-10 border-2 border-border bg-background text-xs font-mono font-bold rounded-none"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {Array.from({ length: 12 }, (_, i) => String(i + 1)).map((h) => (
+                      <SelectItem key={h} value={h} className="font-mono">
+                        {h.padStart(2, '0')}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
 
-                <span className="font-bold text-muted-foreground text-base">:</span>
+                <span className="font-mono font-bold text-muted-foreground text-base">:</span>
 
-                {/* Minute Direct Numeric Input */}
-                <div className="flex-1 relative">
+                <div className="relative">
                   <input
                     type="text"
                     inputMode="numeric"
@@ -268,6 +316,7 @@ export function ScheduleModal({
                     maxLength={2}
                     value={selectedMinute}
                     onChange={(e) => {
+                      setActivePreset(null);
                       const val = e.target.value.replace(/\D/g, '');
                       if (val === '') {
                         setSelectedMinute('');
@@ -290,7 +339,7 @@ export function ScheduleModal({
                     }}
                     placeholder="00"
                     aria-label="Minute (00-59)"
-                    className="w-full h-10 px-3 text-center rounded-none border border-border bg-background text-xs font-mono font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-accent"
+                    className="w-full h-10 pl-3 pr-7 text-center rounded-none border-2 border-border bg-background text-xs font-mono font-bold text-foreground focus:outline-none focus:ring-2 focus:ring-accent"
                   />
                   <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-mono text-muted-foreground pointer-events-none">
                     m
@@ -298,128 +347,150 @@ export function ScheduleModal({
                 </div>
 
                 {/* AM / PM Segmented Switch */}
-                <div className="flex rounded-none border border-border bg-surface p-1 h-10">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedPeriod('AM')}
-                    className={cn(
-                      'px-3 py-1 text-xs font-mono font-bold rounded-none transition-all',
-                      selectedPeriod === 'AM'
-                        ? 'bg-primary text-primary-foreground border border-border'
-                        : 'text-muted-foreground hover:text-foreground'
-                    )}
-                  >
-                    AM
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedPeriod('PM')}
-                    className={cn(
-                      'px-3 py-1 text-xs font-mono font-bold rounded-none transition-all',
-                      selectedPeriod === 'PM'
-                        ? 'bg-primary text-primary-foreground border border-border'
-                        : 'text-muted-foreground hover:text-foreground'
-                    )}
-                  >
-                    PM
-                  </button>
-                </div>
-              </div>
-
-              {/* Minute Fine-Tune Steppers */}
-              <div className="flex items-center justify-between text-xs font-mono pt-0.5">
-                <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">
-                  Fine-tune:
-                </span>
-                <div className="flex items-center gap-1">
-                  {[-15, -5, -1, 1, 5, 15].map((delta) => (
+                <div className="inline-flex rounded-none border-2 border-border bg-surface p-0.5 h-10 shrink-0">
+                  {(['AM', 'PM'] as const).map((p) => (
                     <button
-                      key={delta}
+                      key={p}
                       type="button"
-                      onClick={() => adjustMinutes(delta)}
-                      className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-none border border-border bg-surface hover:bg-muted text-foreground transition-colors"
+                      onClick={() => {
+                        setActivePreset(null);
+                        setSelectedPeriod(p);
+                      }}
+                      className={cn(
+                        'px-2.5 text-xs font-mono font-bold rounded-none transition-colors',
+                        selectedPeriod === p
+                          ? 'bg-primary text-primary-foreground'
+                          : 'text-muted-foreground hover:text-foreground'
+                      )}
                     >
-                      {delta > 0 ? `+${delta}m` : `${delta}m`}
+                      {p}
                     </button>
                   ))}
                 </div>
               </div>
+            </div>
 
-              {/* Time Quick Chips */}
-              <div className="flex items-center flex-wrap gap-1.5 pt-1">
-                {TIME_PRESETS.map((t, idx) => (
+            {/* Minute Fine-Tune Steppers (label above full 6-col bar — no wrap) */}
+            <div className="space-y-1.5">
+              <span className="block text-[10px] font-mono font-bold text-muted-foreground uppercase tracking-wider">
+                Fine-tune minutes
+              </span>
+              <div className="grid grid-cols-6 gap-1">
+                {[-15, -5, -1, 1, 5, 15].map((delta) => (
                   <button
-                    key={idx}
+                    key={delta}
                     type="button"
-                    onClick={() => {
-                      setSelectedHour(t.hour);
-                      setSelectedMinute(t.minute);
-                      setSelectedPeriod(t.period);
-                    }}
-                    className={cn(
-                      'text-[10px] font-mono px-2 py-0.5 rounded-none border transition-colors',
-                      selectedHour === t.hour &&
-                        selectedMinute === t.minute &&
-                        selectedPeriod === t.period
-                        ? 'bg-primary text-primary-foreground border-border font-bold'
-                        : 'bg-surface border-border text-muted-foreground hover:text-foreground'
-                    )}
+                    onClick={() => adjustMinutes(delta)}
+                    className="h-7 text-[10px] font-mono font-bold rounded-none border border-border bg-surface hover:bg-muted text-foreground transition-colors tabular-nums"
                   >
-                    {t.label}
+                    {delta > 0 ? `+${delta}m` : `${delta}m`}
                   </button>
                 ))}
               </div>
             </div>
 
-            {/* Scheduled Output Confirmation Card */}
+            {/* Popular Time Slots (single clean row) */}
+            <div className="space-y-1.5">
+              <span className="block text-[10px] font-mono font-bold text-muted-foreground uppercase tracking-wider">
+                Popular times
+              </span>
+              <div className="grid grid-cols-3 sm:grid-cols-5 gap-1">
+                {TIME_PRESETS.map((t) => {
+                  const isSelected =
+                    selectedHour === t.hour &&
+                    selectedMinute === t.minute &&
+                    selectedPeriod === t.period;
+                  return (
+                    <button
+                      key={t.label}
+                      type="button"
+                      onClick={() => {
+                        setActivePreset(null);
+                        setSelectedHour(t.hour);
+                        setSelectedMinute(t.minute);
+                        setSelectedPeriod(t.period);
+                      }}
+                      className={cn(
+                        'h-7 text-[10px] font-mono font-semibold rounded-none border transition-colors whitespace-nowrap tabular-nums px-1',
+                        isSelected
+                          ? 'bg-foreground text-background border-foreground font-bold'
+                          : 'bg-surface border-border text-muted-foreground hover:text-foreground hover:bg-muted'
+                      )}
+                    >
+                      {t.label.replace(':00 ', '')}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Target Auto-Publish Summary Card */}
             <div
               className={cn(
-                'p-4 rounded-none border text-xs leading-relaxed space-y-1.5 transition-colors font-mono',
+                'p-3.5 rounded-none border-2 space-y-1.5 transition-colors',
                 isTargetInPast
-                  ? 'bg-surface border-destructive text-destructive'
+                  ? 'bg-destructive/5 border-destructive text-destructive'
                   : 'bg-surface border-border text-foreground'
               )}
             >
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="font-mono font-bold text-muted-foreground uppercase text-[10px] tracking-wider">
-                  Target Auto-Publish Date
+                  Auto-publish slot
                 </span>
-                {!isTargetInPast && (
-                  <Badge variant="outline" className="text-[10px] font-mono h-5 bg-primary text-primary-foreground border border-border font-bold rounded-none gap-1">
+                {isTargetInPast ? (
+                  <Badge
+                    variant="outline"
+                    className="text-[10px] font-mono h-5 bg-destructive text-destructive-foreground border-destructive font-bold rounded-none gap-1"
+                  >
+                    <AlertTriangle className="h-2.5 w-2.5" /> Past
+                  </Badge>
+                ) : (
+                  <Badge
+                    variant="outline"
+                    className="text-[10px] font-mono h-5 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-600/40 font-bold rounded-none gap-1"
+                  >
                     <Check className="h-2.5 w-2.5" /> Ready
                   </Badge>
                 )}
               </div>
 
-              <p className="font-display font-bold text-sm text-foreground">
-                {format(targetDate, 'EEEE, MMMM d, yyyy • h:mm a')}
+              <p className="font-display font-bold text-sm text-foreground leading-snug">
+                {format(targetDate, 'EEE, MMM d, yyyy • h:mm a')}
               </p>
 
-              {isTargetInPast && (
-                <div className="flex items-center gap-1.5 text-xs text-destructive font-mono pt-1">
-                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                  <span>The selected time is in the past. Please select a future time.</span>
-                </div>
+              {isTargetInPast ? (
+                <p className="text-[11px] font-mono text-destructive">
+                  Selected time is in the past. Choose a future time.
+                </p>
+              ) : (
+                <p className="text-[11px] font-mono text-muted-foreground">
+                  {relativeText} · {timezoneLabel}
+                </p>
               )}
             </div>
           </div>
         </div>
 
         {/* Footer Actions */}
-        <div className="flex items-center justify-between pt-4 border-t border-border">
-          <p className="text-xs font-mono text-muted-foreground">
-            The background worker will automatically publish this post at the exact time.
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t-2 border-border">
+          <p className="text-[11px] font-mono text-muted-foreground leading-snug">
+            Publishes automatically at the scheduled time.
           </p>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <Button variant="ghost" size="sm" onClick={onClose} className="rounded-none border border-border text-xs font-mono h-9 px-4">
+          <div className="flex items-center justify-end gap-2.5 shrink-0">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={onClose}
+              className="rounded-none border-2 border-border text-xs font-mono h-9 px-4 shadow-none hover:bg-muted"
+            >
               Cancel
             </Button>
             <Button
               size="sm"
               onClick={handleConfirm}
               disabled={isTargetInPast}
-              className="rounded-none text-xs font-mono font-bold uppercase tracking-wider gap-1.5 bg-primary hover:opacity-90 text-primary-foreground border border-border h-9 px-5 disabled:opacity-50"
+              className="rounded-none text-xs font-mono font-bold uppercase tracking-wider gap-1.5 bg-primary hover:opacity-90 text-primary-foreground border-2 border-border h-9 px-5 disabled:opacity-50"
             >
               <Check className="h-3.5 w-3.5" />
               Confirm Schedule

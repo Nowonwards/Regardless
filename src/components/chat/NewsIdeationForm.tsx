@@ -15,7 +15,8 @@ import {
   ExternalLink,
   X,
 } from 'lucide-react';
-import { Platform, IdeaContent } from '@/types';
+import { Platform, IdeaContent, PostFormat, GroundingSource } from '@/types';
+import { PLATFORM_SPECS, getPlatformSpec, enforcePlatformFormat } from '@/lib/platform-specs';
 import { parseCreativeDirection } from '@/lib/creative-direction';
 import { cn } from '@/lib/utils';
 import { useToast } from '@/hooks/use-toast';
@@ -86,23 +87,27 @@ export function NewsIdeationForm({
 
   const [selectedPlatforms, setSelectedPlatforms] = useState<Platform[]>(() => {
     if (effectiveConnected.length > 0) {
-      return effectiveConnected;
+      return [effectiveConnected[0]];
     }
     return ['INSTAGRAM'];
   });
+  const [preferredFormat, setPreferredFormat] = useState<PostFormat | 'auto'>('auto');
 
   useEffect(() => {
     if (connectedPlatforms) {
       if (connectedPlatforms.length > 0) {
         setSelectedPlatforms((prev) => {
-          const valid = prev.filter((p) => connectedPlatforms.includes(p));
-          return valid.length > 0 ? valid : [connectedPlatforms[0]];
+          const active = prev[0];
+          return active && connectedPlatforms.includes(active) ? [active] : [connectedPlatforms[0]];
         });
       } else if (!isLoadingPlatforms) {
         setSelectedPlatforms([]);
       }
     }
   }, [connectedPlatforms, isLoadingPlatforms]);
+
+  const activePlatform: Platform = selectedPlatforms[0] || 'INSTAGRAM';
+  const activeSpec = getPlatformSpec(activePlatform);
 
   const [focus, setFocus] = useState<string>('all');
   const [ideaCount, setIdeaCount] = useState<number>(4);
@@ -156,14 +161,8 @@ export function NewsIdeationForm({
   const togglePlatform = (platform: Platform) => {
     const isConnected = effectiveConnected.includes(platform);
     if (!isConnected) return;
-
-    setSelectedPlatforms((prev) => {
-      if (prev.includes(platform)) {
-        return prev.filter((p) => p !== platform);
-      } else {
-        return [...prev, platform];
-      }
-    });
+    setSelectedPlatforms([platform]);
+    setPreferredFormat('auto');
   };
 
   const handleIncrement = () => {
@@ -174,7 +173,12 @@ export function NewsIdeationForm({
     setIdeaCount((prev) => Math.max(3, prev - 1));
   };
 
-  const extractIdeasFromResponse = (content: string): IdeaContent[] => {
+  const extractIdeasFromResponse = (
+    content: string,
+    sources?: GroundingSource[],
+    searchQuery?: string,
+    sourcePrompt?: string
+  ): IdeaContent[] => {
     if (!content) return [];
     const parsedIdeas: IdeaContent[] = [];
     const seenTitles = new Set<string>();
@@ -194,16 +198,18 @@ export function NewsIdeationForm({
               if (seenTitles.has(normalized)) continue;
               seenTitles.add(normalized);
 
-              const platformUpper = (item.platform || selectedPlatforms[0] || 'INSTAGRAM').toUpperCase();
-              const validPlatform: Platform = selectedPlatforms.includes(platformUpper as Platform)
-                ? (platformUpper as Platform)
-                : selectedPlatforms[0] || 'INSTAGRAM';
+              const validPlatform: Platform = activePlatform;
 
               const trimmedStyle = styleInstructions.trim() || undefined;
               const creativeDirection =
                 item.creativeDirection || trimmedStyle
                   ? parseCreativeDirection(item.creativeDirection, trimmedStyle)
                   : undefined;
+
+              const resolvedFormat =
+                preferredFormat !== 'auto'
+                  ? enforcePlatformFormat(preferredFormat, validPlatform)
+                  : enforcePlatformFormat(item.suggestedFormat, validPlatform);
 
               parsedIdeas.push({
                 id: item.id || `idea-${crypto.randomUUID().slice(0, 8)}`,
@@ -213,11 +219,14 @@ export function NewsIdeationForm({
                 hook: item.hook || item.description || title,
                 angle: item.angle || '',
                 keyPoints: Array.isArray(item.keyPoints) ? item.keyPoints : [],
-                suggestedFormat: item.suggestedFormat || (validPlatform === 'PINTEREST' ? 'pin' : 'carousel'),
+                suggestedFormat: resolvedFormat,
                 hashtags: Array.isArray(item.hashtags) ? item.hashtags : ['#insights'],
                 cta: item.cta,
                 targetAudience: item.targetAudience ? String(item.targetAudience) : undefined,
                 creativeDirection,
+                ...(Array.isArray(sources) && sources.length > 0 ? { sources } : {}),
+                ...(searchQuery ? { searchQuery } : {}),
+                ...(sourcePrompt ? { sourcePrompt } : {}),
               });
             }
           }
@@ -268,9 +277,13 @@ export function NewsIdeationForm({
     const styleNote = styleInstructions.trim()
       ? ` Style: ${styleInstructions.trim()}`
       : '';
+    const formatNote =
+      preferredFormat !== 'auto'
+        ? ` Preferred format: ${preferredFormat}.`
+        : '';
     const messagePrompt = customKeyword.trim()
-      ? `Generate ${ideaCount} post ideas focusing on "${customKeyword.trim()}" for ${selectedPlatforms.join(', ')}.${styleNote}`
-      : `Generate ${ideaCount} tech news post ideas for ${selectedPlatforms.join(', ')} covering ${focusLabel}.${styleNote}`;
+      ? `Generate ${ideaCount} ${activeSpec.name} post ideas focusing on "${customKeyword.trim()}" for ${activePlatform}.${formatNote}${styleNote}`
+      : `Generate ${ideaCount} tech news ${activeSpec.name} post ideas for ${activePlatform} covering ${focusLabel}.${formatNote}${styleNote}`;
 
     try {
       const response = await fetch('/api/chat', {
@@ -322,6 +335,8 @@ export function NewsIdeationForm({
       const decoder = new TextDecoder();
       let fullContent = '';
       let streamError: AiErrorState | null = null;
+      let capturedSources: GroundingSource[] = [];
+      let capturedQuery = '';
       let buffer = '';
 
       if (reader) {
@@ -358,6 +373,9 @@ export function NewsIdeationForm({
                     data.actionLabel ||
                     (isAuth ? 'Connect AI Provider' : 'Check AI Settings'),
                 };
+              } else if (data.type === 'search_result') {
+                capturedSources = Array.isArray(data.sources) ? data.sources : [];
+                capturedQuery = data.query || '';
               } else if (data.chunk || data.type === 'chunk') {
                 fullContent += data.chunk || '';
               }
@@ -373,7 +391,12 @@ export function NewsIdeationForm({
         return;
       }
 
-      const extractedIdeas = extractIdeasFromResponse(fullContent);
+      const extractedIdeas = extractIdeasFromResponse(
+        fullContent,
+        capturedSources,
+        capturedQuery,
+        messagePrompt
+      );
 
       if (extractedIdeas.length > 0) {
         setAiError(null);
@@ -469,9 +492,9 @@ export function NewsIdeationForm({
         <section className="space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
-              <h2 className="font-sans font-bold text-lg text-foreground">Platforms</h2>
+              <h2 className="font-sans font-bold text-lg text-foreground">Target Platform</h2>
               <p className="text-muted-foreground text-sm mt-0.5">
-                Pick where these ideas will be published.
+                Choose one platform so formats, copy length, and visuals match it natively.
               </p>
             </div>
             {aiProviderChecked && !hasConnectedAiProvider && (
@@ -560,7 +583,48 @@ export function NewsIdeationForm({
           </div>
         </section>
 
-        {/* Section 2: Industry Focus */}
+        {/* Section 2: Native Post Format */}
+        {activeSpec.allowedFormats.length > 1 && (
+          <section className="space-y-3">
+            <div>
+              <h2 className="font-sans font-bold text-lg text-foreground">Format</h2>
+              <p className="text-muted-foreground text-sm mt-0.5">
+                Available formats tailored for {activeSpec.name}.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2.5">
+              <button
+                type="button"
+                onClick={() => setPreferredFormat('auto')}
+                className={cn(
+                  'border-2 border-border px-3.5 py-1.5 font-mono text-[13px] font-medium transition-none select-none',
+                  preferredFormat === 'auto'
+                    ? 'bg-foreground text-background'
+                    : 'bg-card text-foreground hover:bg-muted'
+                )}
+              >
+                Auto
+              </button>
+              {activeSpec.allowedFormats.map((fmt) => (
+                <button
+                  key={fmt}
+                  type="button"
+                  onClick={() => setPreferredFormat(fmt)}
+                  className={cn(
+                    'border-2 border-border px-3.5 py-1.5 font-mono text-[13px] font-medium transition-none select-none',
+                    preferredFormat === fmt
+                      ? 'bg-foreground text-background'
+                      : 'bg-card text-foreground hover:bg-muted'
+                  )}
+                >
+                  {activeSpec.formatLabels[fmt]}
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Section 3: Industry Focus */}
         <section className="space-y-3">
           <div>
             <h2 className="font-sans font-bold text-lg text-foreground">Industry focus</h2>
@@ -668,17 +732,17 @@ export function NewsIdeationForm({
           />
         </section>
 
-        {/* Voice Row */}
-        <div className="border-2 border-dashed border-border p-3.5 bg-card flex items-center justify-between gap-3 select-none">
+        {/* Platform Spec Summary Row */}
+        <div className="border-2 border-dashed border-border p-3.5 bg-card flex flex-col sm:flex-row sm:items-center justify-between gap-2 select-none">
           <div className="flex items-center gap-2.5 min-w-0">
             <Sparkles className="h-4 w-4 text-foreground shrink-0" aria-hidden="true" />
-            <span className="font-sans text-sm text-foreground truncate">
-              Voice: sarcastic, opinionated, no filter, for a coding and finance course
+            <span className="font-sans text-sm text-foreground">
+              {PLATFORM_SPECS[activePlatform].name}: {PLATFORM_SPECS[activePlatform].tagline} · Max {PLATFORM_SPECS[activePlatform].maxCaptionChars} chars · {PLATFORM_SPECS[activePlatform].recommendedHashtags} hashtags
             </span>
           </div>
 
-          <span className="border border-border px-2 py-0.5 font-mono text-[11px] font-bold uppercase text-muted-foreground bg-muted shrink-0">
-            Locked
+          <span className="border border-border px-2 py-0.5 font-mono text-[11px] font-bold uppercase text-muted-foreground bg-muted shrink-0 w-fit">
+            {PLATFORM_SPECS[activePlatform].aspectRatio}
           </span>
         </div>
       </div>

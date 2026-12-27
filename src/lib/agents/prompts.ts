@@ -5,8 +5,30 @@ import {
   parseCreativeDirection,
   userRequestedVideoOrReel,
 } from '@/lib/creative-direction';
+import { getPlatformSpec } from '@/lib/platform-specs';
+import type { GroundingSource } from '@/types';
 
 export { userRequestedVideoOrReel };
+
+function formatSourcesBlock(sources: GroundingSource[], query?: string): string {
+  if (!Array.isArray(sources) || sources.length === 0) {
+    return 'No verified search results provided.';
+  }
+  const header = query
+    ? `### Verified Grounding Sources (Query: "${query}")`
+    : '### Verified Grounding Sources';
+  const lines = sources.map((item, index) => {
+    const parts = [`${index + 1}. **[${item.title || item.url}](${item.url})**`];
+    if (item.publishedDate) {
+      parts.push(`   *Published:* ${item.publishedDate}`);
+    }
+    if (item.content) {
+      parts.push(`   *Snippet:* ${item.content}`);
+    }
+    return parts.join('\n');
+  });
+  return `${header}\n\n${lines.join('\n\n')}`.trim();
+}
 
 export const IDEATION_SYSTEM_PROMPT = `You are the ideation partner inside Regardless's chat space, helping the user plan Instagram, Pinterest, and LinkedIn posts across any subject they request (technology, personal finance, travel, design, startups, education, lifestyle, etc.).
 
@@ -102,9 +124,26 @@ export const DRAFT_GENERATION_SYSTEM_PROMPT = (
 ) => {
   const isSingleImage = format === 'single-image' || format === 'single_image';
   const isReel = format === 'video' || format === 'reel';
+  const isTextOnly = format === 'text';
+  const isPin = format === 'pin' || platform.toUpperCase() === 'PINTEREST';
   const resolvedDirection = creativeDirection ? parseCreativeDirection(creativeDirection) : null;
+  const spec = getPlatformSpec(platform);
+  const outputFormat = isPin
+    ? 'pin'
+    : isTextOnly
+      ? 'text'
+      : isSingleImage
+        ? 'single-image'
+        : isReel
+          ? 'video'
+          : 'carousel';
 
   return `You are an expert ${platform} content creator specializing in clear, engaging, topic-tailored posts. Generate a complete, ready-to-post ${platform} draft based on the selected idea.
+
+PLATFORM-NATIVE RULES (${spec.name}):
+- ${spec.promptGuidance}
+- Max copy length: ${spec.maxCaptionChars} characters. Recommended hashtags: ${spec.recommendedHashtags}.
+- FACTUAL GROUNDING: When verified grounding sources are provided in the user prompt, every specific statistic, benchmark, version number, release date, pricing figure, or quote MUST come strictly from those sources. Do NOT invent numbers, dates, or claims not supported by the sources.
 
 CRITICAL TONE & CREATIVE DIRECTION REQUIREMENTS:
 - Match the voice, tone, and visual style to the actual topic, target audience, and creative direction (not a fixed tech template unless the topic is technical).
@@ -119,18 +158,41 @@ ${
     : '- Choose an appropriate creativeDirection (theme, visualMode, palette hex colors, typography, tone) tailored to this topic and audience.'
 }
 
-FORMAT REQUIREMENTS FOR THIS POST (${format || 'carousel'}):
+FORMAT REQUIREMENTS FOR THIS POST (${outputFormat}):
 ${
-  isSingleImage
+  isPin
     ? `
-- FORMAT: SINGLE IMAGE POST (format: "single-image")
+- FORMAT: PINTEREST PIN (format: "pin", 2:3 vertical visual)
+- Exactly 1 slide (slides array must contain exactly ONE slide).
+- Slide 1:
+  - headline: Searchable SEO Pin title (MAX 100 characters).
+  - body: Crisp, scannable value points that work visually on a vertical 2:3 infographic card.
+  - imagePrompt: Clean vertical 2:3 Pinterest infographic/visual design description tailored to this topic and creativeDirection.
+- Caption: Keyword-rich Pin description (MAX 800 characters) written for Pinterest search discovery.
+- altTexts: Descriptive accessibility alt text (MAX 500 characters).
+- Hashtags: 3-5 focused SEO keyword hashtags.
+`
+    : isTextOnly
+    ? `
+- FORMAT: TEXT-ONLY POST (format: "text")
+- slides array MUST be empty: [] (no images or slide cards).
+- Caption: Complete LinkedIn-native post copy (150-350 words, max 3000 chars):
+  * Opening 2 lines (first ~210 chars) must deliver a sharp hook before the "See more" fold.
+  * Use short, scannable paragraphs with blank lines between thoughts.
+  * Conclude with a specific discussion question CTA.
+- Hashtags: Strictly 3-5 relevant hashtags.
+- altTexts: []
+`
+    : isSingleImage
+    ? `
+- FORMAT: SINGLE IMAGE POST (format: "single-image", ${spec.aspectRatio})
 - Exactly 1 slide (slides array must contain exactly ONE slide).
 - Slide 1:
   - headline: Clear, direct headline summarizing the core insight.
   - body: Clear 2-3 sentence explanation with concrete details and takeaway.
   - imagePrompt: Visual description tailored to this exact topic and the creativeDirection palette/mood.
-- Caption: Engaging, informative caption (120-250 words) + CTA.
-- Hashtags: 5-8 relevant hashtags.
+- Caption: Engaging, informative ${spec.copyLabel.toLowerCase()} (120-250 words, max ${spec.maxCaptionChars} chars) + CTA.
+- Hashtags: ${spec.recommendedHashtags} relevant hashtags.
 `
     : isReel
     ? `
@@ -146,7 +208,7 @@ ${
     * onscreen_text: Concise caption text formatted to MAX 28 characters per line and MAX 2 lines (use "\n" between lines)
     * visual_type: One of "keynote_hero" | "bento_grid" | "architecture_diagram" | "terminal" | "stat_card" | "timeline" | "comparison" | "typography"
     * broll_keywords: Array of 2-4 topic-relevant visual keywords
-    * source_url: Verified source URL if grounded in search results, otherwise null
+    * source_url: Verified source URL from the provided grounding sources if used, otherwise null
   - scenes: Array matching each beat (for preview & animated rendering) with sceneNumber, timeRange, headline, visualCue, spokenNarration, onScreenText, takeaway, visualType, and REQUIRED visualPayload matching visualType:
     * "keynote_hero": { "kicker": "LAUNCH HIGHLIGHT", "headline": "Short bold statement", "subtext": "Crisp supporting phrase" }
     * "bento_grid": { "title": "What Changed", "items": [{ "label": "Speed", "value": "3x", "detail": "Faster reasoning" }, { "label": "Context", "value": "2M", "detail": "Tokens native" }, { "label": "Cost", "value": "-40%", "detail": "Per output token" }] }
@@ -165,7 +227,7 @@ ${
 - Slides 2-N: Progressive takeaways, examples, metrics, comparisons, or practical steps.
 - Final slide: Summary & actionable takeaway.
 - Each slide's imagePrompt must describe a visual tailored to that slide's topic and the chosen creativeDirection (never generic dark cyberpunk unless the topic/direction calls for it).
-- Caption: Engaging caption summarizing the carousel with clear CTA and hashtags.
+- Caption: Engaging ${spec.copyLabel.toLowerCase()} summarizing the carousel with clear CTA and hashtags.
 `
 }
 
@@ -195,7 +257,10 @@ Output valid JSON only:
     "audioMood": "keynote_synth | editorial_ambient | tech_pulse | warm_lofi",
     "userOverrides": "preserve user styling instructions if provided"
   },
-  "slides": [
+  "slides": ${
+    isTextOnly
+      ? '[]'
+      : `[
     {
       "id": "slide-1",
       "type": "mixed",
@@ -210,11 +275,12 @@ Output valid JSON only:
       "body": "Clear informative body copy",
       "order": 1
     }
-  ],
-  "caption": "Full caption text",
+  ]`
+  },
+  "caption": "Full ${spec.copyLabel.toLowerCase()} text",
   "hashtags": ["#tag1", "#tag2"],
-  "altTexts": ["Alt text for slide 1"],
-  "format": "${isSingleImage ? 'single-image' : isReel ? 'video' : 'carousel'}"${
+  "altTexts": ${isTextOnly ? '[]' : '["Alt text for slide 1"]'},
+  "format": "${outputFormat}"${
     isReel
       ? `,
   "reel": {
@@ -309,6 +375,11 @@ export function createIdeationPrompt(
   const contextNotes: string[] = [];
   if (platforms?.length) {
     contextNotes.push(`Target Platforms (MANDATORY): ${platforms.join(', ')} (Generate ideas ONLY for these specified platforms. Do NOT generate ideas for unselected platforms.)`);
+    const platformNotes = platforms.map((p) => {
+      const spec = getPlatformSpec(p);
+      return `- ${spec.name}: allowed suggestedFormat values = [${spec.allowedFormats.map((f) => `"${f}"`).join(', ')}]. ${spec.promptGuidance}`;
+    });
+    contextNotes.push(`Platform-Native Format Rules (MANDATORY):\n${platformNotes.join('\n')}`);
   }
   if (dateRange?.start && dateRange?.end) {
     contextNotes.push(
@@ -328,9 +399,22 @@ export function createIdeationPrompt(
     );
   }
 
-  if (!userRequestedVideoOrReel(userMessage)) {
+  const onlyNonVideoPlatforms =
+    platforms?.length > 0 &&
+    platforms.every((p) => !getPlatformSpec(p).allowedFormats.includes('video'));
+  const onlyPinterest =
+    platforms?.length > 0 && platforms.every((p) => p.toUpperCase() === 'PINTEREST');
+
+  if (onlyPinterest) {
     contextNotes.push(
-      'Format Constraint (MANDATORY): The user did NOT ask for a reel or video. Set "suggestedFormat" to ONLY "carousel" or "single-image" for every idea. Do NOT propose "reel" or "video".'
+      'Format Constraint (MANDATORY): Target platform is Pinterest. Set "suggestedFormat" to ONLY "pin" for every idea.'
+    );
+  } else if (onlyNonVideoPlatforms || !userRequestedVideoOrReel(userMessage)) {
+    const allowedText = onlyNonVideoPlatforms
+      ? 'ONLY "text", "single-image", or "carousel" (never "reel" or "video")'
+      : 'ONLY "carousel" or "single-image"';
+    contextNotes.push(
+      `Format Constraint (MANDATORY): The user did NOT ask for a reel or video on a video-enabled channel. Set "suggestedFormat" to ${allowedText} for every idea. Do NOT propose "reel" or "video".`
     );
   } else {
     contextNotes.push(
@@ -354,10 +438,37 @@ export function createDraftGenerationPrompt(
   idea: { title: string; description: string; content: Record<string, unknown>; platform: string },
   platform: string,
   format?: string,
-  creativeDirection?: Partial<CreativeDirection>
+  creativeDirection?: Partial<CreativeDirection>,
+  sources?: GroundingSource[],
+  sourcePrompt?: string
 ): OllamaMessage[] {
   const ideaDirection = (idea.content?.creativeDirection as Partial<CreativeDirection> | undefined) || undefined;
   const mergedDirection = creativeDirection || ideaDirection;
+  const effectiveSources =
+    sources && sources.length > 0
+      ? sources
+      : Array.isArray(idea.content?.sources)
+        ? (idea.content.sources as GroundingSource[])
+        : [];
+  const effectivePrompt =
+    sourcePrompt?.trim() ||
+    (typeof idea.content?.sourcePrompt === 'string' ? idea.content.sourcePrompt.trim() : '');
+
+  const sanitizedIdeaContent: Record<string, unknown> = { ...idea.content };
+  // Avoid duplicating large source snippets inside Idea JSON blob
+  delete sanitizedIdeaContent.sources;
+
+  const groundingSection =
+    effectiveSources.length > 0
+      ? `\n\n${formatSourcesBlock(
+          effectiveSources,
+          typeof idea.content?.searchQuery === 'string' ? idea.content.searchQuery : undefined
+        )}\n\nSTRICT GROUNDING RULE: Base every factual claim, statistic, version number, benchmark, pricing figure, release date, and quote strictly on the Verified Grounding Sources above. If a detail is not present in these sources, omit it or frame it conservatively rather than guessing. For reel beats, populate "source_url" with the matching URL above.`
+      : '';
+
+  const userPromptSection = effectivePrompt
+    ? `\nOriginal User Prompt: "${effectivePrompt}"`
+    : '';
 
   return [
     { role: 'system', content: DRAFT_GENERATION_SYSTEM_PROMPT(platform, format, mergedDirection) },
@@ -367,8 +478,8 @@ export function createDraftGenerationPrompt(
 Title: ${idea.title}
 Description: ${idea.description}
 Platform: ${idea.platform}
-Target Format: ${format || 'carousel'}
-Idea Content: ${JSON.stringify(idea.content, null, 2)}`,
+Target Format: ${format || 'carousel'}${userPromptSection}
+Idea Content: ${JSON.stringify(sanitizedIdeaContent, null, 2)}${groundingSection}`,
     },
   ] as OllamaMessage[];
 }

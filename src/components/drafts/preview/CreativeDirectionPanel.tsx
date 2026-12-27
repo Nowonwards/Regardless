@@ -38,47 +38,52 @@ export function CreativeDirectionPanel({
   isVideo,
   onSaveAndRender,
 }: CreativeDirectionPanelProps) {
+  const showMoodBadge =
+    Boolean(direction.mood) &&
+    direction.mood!.replace(/_/g, ' ').trim().toLowerCase() !==
+      direction.theme.trim().toLowerCase();
+
   return (
-    <div className="mt-4 w-full max-w-md border border-border bg-surface p-3 text-left space-y-2.5">
-      <div className="flex items-center justify-between gap-2">
+    <div className="w-full border-2 border-border bg-card p-3.5 text-left space-y-3">
+      <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-1.5 flex-wrap">
-          <span className="text-[11px] font-mono font-bold uppercase text-muted-foreground">
-            Style:
+          <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-muted-foreground mr-0.5">
+            Visual Style
           </span>
           {direction.brandInspiration && (
-            <Badge variant="secondary" className="text-[10px] font-mono">
+            <Badge variant="secondary" className="text-[10px] font-mono rounded-none border border-border">
               {direction.brandInspiration}
             </Badge>
           )}
-          {direction.mood && (
-            <Badge variant="outline" className="text-[10px] font-mono capitalize">
-              {direction.mood.replace(/_/g, ' ')}
-            </Badge>
-          )}
-          <Badge variant="outline" className="text-[10px] font-mono capitalize">
+          <Badge variant="outline" className="text-[10px] font-mono capitalize rounded-none">
             {direction.theme}
           </Badge>
-          <Badge variant="outline" className="text-[10px] font-mono">
+          {showMoodBadge && (
+            <Badge variant="outline" className="text-[10px] font-mono capitalize rounded-none">
+              {direction.mood!.replace(/_/g, ' ')}
+            </Badge>
+          )}
+          <Badge variant="outline" className="text-[10px] font-mono capitalize rounded-none">
             {direction.visualMode.replace(/_/g, ' ')}
           </Badge>
-          <span
-            className="inline-block w-3 h-3 border border-border"
-            style={{ backgroundColor: direction.palette.background }}
-            title={`Background ${direction.palette.background}`}
-          />
-          <span
-            className="inline-block w-3 h-3 border border-border"
-            style={{ backgroundColor: direction.palette.accent }}
-            title={`Accent ${direction.palette.accent}`}
-          />
+          <span className="inline-flex items-center gap-1 ml-0.5" title={`Palette: ${direction.palette.background} / ${direction.palette.accent}`}>
+            <span
+              className="inline-block w-3.5 h-3.5 border border-border"
+              style={{ backgroundColor: direction.palette.background }}
+            />
+            <span
+              className="inline-block w-3.5 h-3.5 border border-border"
+              style={{ backgroundColor: direction.palette.accent }}
+            />
+          </span>
         </div>
         <Button
           size="sm"
-          variant="ghost"
+          variant="outline"
           onClick={onTogglePanel}
-          className="h-6 px-2 text-[11px] font-mono"
+          className="h-7 px-2.5 text-[10px] font-mono rounded-none border border-border shadow-none shrink-0"
         >
-          {showPanel ? 'Hide Style' : 'Customize Style'}
+          {showPanel ? 'Done' : 'Customize'}
         </Button>
       </div>
 

@@ -13,10 +13,12 @@ import {
   parseGeneratedDraft,
   generateDraftTextStage,
   resolveCreativeDirectionStage,
+  runDraftCritiqueStage,
   generateSlideAssetsStage,
   startBackgroundReelRenderStage,
 } from '@/lib/drafts/pipeline';
-import { Platform, PostStatus, PostContent } from '@/types';
+import { critiquePostDraft, reviseDraftFromCritique } from '@/lib/agents/critic';
+import { Platform, PostStatus, PostContent, GroundingSource } from '@/types';
 import { Prisma } from '@prisma/client';
 import { createNotification } from '@/lib/notifications';
 import {
@@ -25,6 +27,47 @@ import {
   linkStorageAssetsToPost,
 } from '@/lib/storage/cloudinary';
 import { hasConnectedCloudStorage } from '@/lib/storage/provider';
+
+async function recoverSessionGrounding(
+  sessionId: string | null | undefined
+): Promise<{ sources: GroundingSource[]; searchQuery?: string; sourcePrompt?: string }> {
+  if (!sessionId) return { sources: [] };
+  try {
+    const messages = await prisma.chatMessage.findMany({
+      where: { sessionId },
+      orderBy: { createdAt: 'desc' },
+      take: 10,
+      select: { role: true, content: true, metadata: true },
+    });
+    let sources: GroundingSource[] = [];
+    let searchQuery: string | undefined;
+    let sourcePrompt: string | undefined;
+
+    for (let i = 0; i < messages.length; i++) {
+      const m = messages[i];
+      const meta = (m.metadata && typeof m.metadata === 'object' ? m.metadata : {}) as Record<string, unknown>;
+      if (sources.length === 0 && Array.isArray(meta.searchSources) && meta.searchSources.length > 0) {
+        sources = meta.searchSources as GroundingSource[];
+        if (typeof meta.searchQuery === 'string') {
+          searchQuery = meta.searchQuery;
+        }
+        const precedingUser = messages.slice(i + 1).find((prev) => prev.role === 'user');
+        if (precedingUser?.content) {
+          sourcePrompt = precedingUser.content;
+        }
+      }
+      if (!sourcePrompt && m.role === 'user' && m.content) {
+        sourcePrompt = m.content;
+      }
+      if (sources.length > 0 && sourcePrompt) break;
+    }
+
+    return { sources, searchQuery, sourcePrompt };
+  } catch (err) {
+    console.warn('[Drafts] Failed to recover session grounding:', err);
+    return { sources: [] };
+  }
+}
 
 export async function GET(request: NextRequest) {
   try {
@@ -199,6 +242,15 @@ export async function POST(request: NextRequest) {
                 cta: passedIdea.cta,
                 targetAudience: passedIdea.targetAudience,
                 creativeDirection: passedIdea.creativeDirection,
+                ...(Array.isArray(passedIdea.sources) && passedIdea.sources.length > 0
+                  ? { sources: passedIdea.sources }
+                  : {}),
+                ...(typeof passedIdea.searchQuery === 'string' && passedIdea.searchQuery
+                  ? { searchQuery: passedIdea.searchQuery }
+                  : {}),
+                ...(typeof passedIdea.sourcePrompt === 'string' && passedIdea.sourcePrompt
+                  ? { sourcePrompt: passedIdea.sourcePrompt }
+                  : {}),
               }) as Prisma.InputJsonValue,
               status: 'SELECTED' as PostStatus,
               selected: true,
@@ -209,14 +261,37 @@ export async function POST(request: NextRequest) {
         if (!ideaObj) return null;
 
         const platform = ideaObj.platform as Platform;
-        const ideaContent = (typeof ideaObj.content === 'object' && ideaObj.content !== null ? ideaObj.content : {}) as Record<string, any>;
+        const baseIdeaContent = (typeof ideaObj.content === 'object' && ideaObj.content !== null ? ideaObj.content : {}) as Record<string, any>;
+        const ideaContent: Record<string, any> = {
+          ...baseIdeaContent,
+          ...(Array.isArray(passedIdea?.sources) && passedIdea.sources.length > 0 && !baseIdeaContent.sources
+            ? { sources: passedIdea.sources }
+            : {}),
+          ...(typeof passedIdea?.searchQuery === 'string' && passedIdea.searchQuery && !baseIdeaContent.searchQuery
+            ? { searchQuery: passedIdea.searchQuery }
+            : {}),
+          ...(typeof passedIdea?.sourcePrompt === 'string' && passedIdea.sourcePrompt && !baseIdeaContent.sourcePrompt
+            ? { sourcePrompt: passedIdea.sourcePrompt }
+            : {}),
+        };
+
+        if (
+          (!Array.isArray(ideaContent.sources) || ideaContent.sources.length === 0) &&
+          (ideaObj.sessionId || validSessionId)
+        ) {
+          const recovered = await recoverSessionGrounding(ideaObj.sessionId || validSessionId);
+          if (recovered.sources.length > 0) ideaContent.sources = recovered.sources;
+          if (recovered.searchQuery && !ideaContent.searchQuery) ideaContent.searchQuery = recovered.searchQuery;
+          if (recovered.sourcePrompt && !ideaContent.sourcePrompt) ideaContent.sourcePrompt = recovered.sourcePrompt;
+        }
+
         const rawFormat = (passedIdea?.suggestedFormat || ideaContent?.suggestedFormat || (ideaObj as any)?.suggestedFormat) as string | undefined;
         const targetFormat = normalizeFormat(rawFormat, platform);
 
         const aiCreds = await getResolvedAiCredentials(userId);
 
         // Stage (a): Text draft generation
-        const draftContent = await generateDraftTextStage(
+        let draftContent = await generateDraftTextStage(
           {
             id: ideaObj.id,
             title: ideaObj.title,
@@ -235,6 +310,15 @@ export async function POST(request: NextRequest) {
           (typeof body.styleOverrides === 'string' ? body.styleOverrides : undefined) ||
           (passedIdea?.creativeDirection?.userOverrides as string | undefined);
         resolveCreativeDirectionStage(ideaContent, draftContent, explicitOverride);
+
+        // Stage (b2): Fact-check critique & 1-pass auto-revision BEFORE rendering images/reels
+        draftContent = await runDraftCritiqueStage(
+          draftContent,
+          { title: ideaObj.title, content: ideaContent },
+          platform,
+          aiCreds,
+          userId
+        );
 
         // Stage (c): Slide image generation (skipped for text-only posts)
         await generateSlideAssetsStage(draftContent, ideaObj, aiCreds, userId, platform);
@@ -797,6 +881,160 @@ Slides Context: ${JSON.stringify(currentContent.slides?.map((s) => ({ headline: 
         success: true,
         post: { ...updatedPost, ideaTitle: updatedPost.idea?.title || updatedPost.title },
         content: queuedContent,
+      });
+    }
+
+    if (action === 'critique') {
+      const currentContent = (post.content || {}) as unknown as PostContent;
+      const ideaContent = (
+        post.idea && typeof post.idea.content === 'object' && post.idea.content !== null
+          ? post.idea.content
+          : {}
+      ) as Record<string, unknown>;
+
+      let existingSources: GroundingSource[] =
+        Array.isArray(currentContent.sources) && currentContent.sources.length > 0
+          ? currentContent.sources
+          : Array.isArray(ideaContent.sources)
+            ? (ideaContent.sources as GroundingSource[])
+            : [];
+      let userPrompt =
+        currentContent.sourcePrompt ||
+        (typeof ideaContent.sourcePrompt === 'string' ? ideaContent.sourcePrompt : undefined);
+
+      if (existingSources.length === 0 && post.idea?.sessionId) {
+        const recovered = await recoverSessionGrounding(post.idea.sessionId);
+        if (recovered.sources.length > 0) existingSources = recovered.sources;
+        if (!userPrompt && recovered.sourcePrompt) userPrompt = recovered.sourcePrompt;
+      }
+
+      const aiCreds = await getResolvedAiCredentials(userId);
+      const critique = await critiquePostDraft({
+        title: post.title,
+        content: currentContent,
+        platform: post.platform as Platform,
+        userPrompt,
+        existingSources,
+        aiCreds,
+        userId,
+        enableExtraSearch: true,
+      });
+
+      const updatedContent: PostContent = {
+        ...currentContent,
+        sources: critique.verifiedSources,
+        ...(userPrompt ? { sourcePrompt: userPrompt } : {}),
+        critique: {
+          ...critique,
+          autoRevised: false,
+        },
+      };
+
+      const updatedPost = await prisma.post.update({
+        where: { id: postId },
+        data: { content: updatedContent as unknown as Prisma.InputJsonValue },
+        include: { versions: true, idea: true },
+      });
+
+      return NextResponse.json({
+        success: true,
+        post: { ...updatedPost, ideaTitle: updatedPost.idea?.title || updatedPost.title },
+        critique: updatedContent.critique,
+      });
+    }
+
+    if (action === 'apply_critique') {
+      const currentContent = (post.content || {}) as unknown as PostContent;
+      const ideaContent = (
+        post.idea && typeof post.idea.content === 'object' && post.idea.content !== null
+          ? post.idea.content
+          : {}
+      ) as Record<string, unknown>;
+
+      let existingSources: GroundingSource[] =
+        Array.isArray(currentContent.sources) && currentContent.sources.length > 0
+          ? currentContent.sources
+          : Array.isArray(ideaContent.sources)
+            ? (ideaContent.sources as GroundingSource[])
+            : [];
+      let userPrompt =
+        currentContent.sourcePrompt ||
+        (typeof ideaContent.sourcePrompt === 'string' ? ideaContent.sourcePrompt : undefined);
+
+      if (existingSources.length === 0 && post.idea?.sessionId) {
+        const recovered = await recoverSessionGrounding(post.idea.sessionId);
+        if (recovered.sources.length > 0) existingSources = recovered.sources;
+        if (!userPrompt && recovered.sourcePrompt) userPrompt = recovered.sourcePrompt;
+      }
+
+      const aiCreds = await getResolvedAiCredentials(userId);
+      const baseCritique =
+        currentContent.critique ||
+        (await critiquePostDraft({
+          title: post.title,
+          content: currentContent,
+          platform: post.platform as Platform,
+          userPrompt,
+          existingSources,
+          aiCreds,
+          userId,
+          enableExtraSearch: true,
+        }));
+
+      const revisedContent = await reviseDraftFromCritique({
+        title: post.title,
+        content: currentContent,
+        critique: baseCritique,
+        platform: post.platform as Platform,
+        userPrompt,
+        aiCreds,
+        userId,
+      });
+
+      const reScored = await critiquePostDraft({
+        title: post.title,
+        content: revisedContent,
+        platform: post.platform as Platform,
+        userPrompt,
+        existingSources: baseCritique.verifiedSources,
+        aiCreds,
+        userId,
+        enableExtraSearch: false,
+      });
+
+      const finalContent: PostContent = {
+        ...revisedContent,
+        sources: reScored.verifiedSources,
+        ...(userPrompt ? { sourcePrompt: userPrompt } : {}),
+        critique: {
+          ...reScored,
+          extraVerificationQueries: baseCritique.extraVerificationQueries,
+          autoRevised: true,
+        },
+      };
+
+      const newVersion = post.currentVersion + 1;
+      const updatedPost = await prisma.post.update({
+        where: { id: postId },
+        data: {
+          content: finalContent as unknown as Prisma.InputJsonValue,
+          status: 'IN_REVISION' as PostStatus,
+          currentVersion: newVersion,
+          versions: {
+            create: {
+              version: newVersion,
+              content: finalContent as unknown as Prisma.InputJsonValue,
+              feedback: 'Applied AI critique fact-check fixes',
+            },
+          },
+        },
+        include: { versions: true, idea: true },
+      });
+
+      return NextResponse.json({
+        success: true,
+        post: { ...updatedPost, ideaTitle: updatedPost.idea?.title || updatedPost.title },
+        content: finalContent,
       });
     }
 
