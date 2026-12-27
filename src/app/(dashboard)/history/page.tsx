@@ -7,7 +7,7 @@ import { ChatHistoryView } from '@/components/history/ChatHistoryView';
 import { PaginationBar, PaginationMetadata } from '@/components/ui/pagination-bar';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { useToast } from '@/hooks/use-toast';
-import { Platform, PostWithRelations } from '@/types';
+import { AnalyticsSummary, Platform, PostWithRelations } from '@/types';
 import { ChatSessionSummary } from '@/app/(dashboard)/chat/page';
 import { MessageSquare, FileText, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -39,6 +39,9 @@ function HistoryPageContent() {
   const [postsSearch, setPostsSearch] = useState('');
   const [debouncedPostsSearch, setDebouncedPostsSearch] = useState('');
   const [platformFilter, setPlatformFilter] = useState<Platform | 'all'>('all');
+  const [analyticsSummary, setAnalyticsSummary] = useState<AnalyticsSummary | null>(null);
+  const [isSyncingAnalytics, setIsSyncingAnalytics] = useState(false);
+  const [syncingPostId, setSyncingPostId] = useState<string | null>(null);
 
   // Chat history pagination & search state
   const [sessions, setSessions] = useState<ChatSessionSummary[]>([]);
@@ -120,13 +123,118 @@ function HistoryPageContent() {
     }
   }, [chatsPage, chatsLimit, debouncedChatsSearch]);
 
+  const fetchAnalyticsSummary = useCallback(async () => {
+    try {
+      const params = new URLSearchParams();
+      if (platformFilter !== 'all') {
+        params.set('platform', platformFilter);
+      }
+      const query = params.toString();
+      const res = await fetch(`/api/analytics${query ? `?${query}` : ''}`);
+      if (res.ok) {
+        const data = await res.json();
+        if (data.summary) {
+          setAnalyticsSummary(data.summary);
+        }
+      }
+    } catch (error) {
+      console.error('Failed to fetch analytics summary:', error);
+    }
+  }, [platformFilter]);
+
   useEffect(() => {
     if (activeTab === 'posts') {
       fetchPostHistory();
+      fetchAnalyticsSummary();
     } else {
       fetchChatHistory();
     }
-  }, [activeTab, fetchPostHistory, fetchChatHistory]);
+  }, [activeTab, fetchPostHistory, fetchAnalyticsSummary, fetchChatHistory]);
+
+  const handleSyncAllAnalytics = async () => {
+    setIsSyncingAnalytics(true);
+    try {
+      const res = await fetch('/api/analytics', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          platform: platformFilter !== 'all' ? platformFilter : undefined,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || 'Could not sync post metrics.');
+      }
+      if (data.summary) {
+        setAnalyticsSummary(data.summary);
+      }
+      await fetchPostHistory();
+      const tracked = data.summary?.trackedPosts ?? 0;
+      const totalViews = data.summary?.totals?.views ?? 0;
+      toast({
+        title: 'Metrics synced',
+        description: `${tracked} post(s) tracked • ${totalViews.toLocaleString()} total views`,
+      });
+    } catch (error) {
+      toast({
+        title: 'Sync failed',
+        description: error instanceof Error ? error.message : 'Network error syncing metrics.',
+        variant: 'destructive',
+      });
+    } finally {
+      setIsSyncingAnalytics(false);
+    }
+  };
+
+  const handleSyncPostAnalytics = async (postId: string) => {
+    setSyncingPostId(postId);
+    try {
+      const res = await fetch('/api/analytics', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ postId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || 'Could not refresh metrics for this post.');
+      }
+      if (data.analytics) {
+        setPosts((prev) =>
+          prev.map((post) =>
+            post.id === postId
+              ? {
+                  ...post,
+                  content: {
+                    ...post.content,
+                    analytics: data.analytics,
+                  },
+                }
+              : post
+          )
+        );
+        await fetchAnalyticsSummary();
+        toast({
+          title:
+            data.analytics.source === 'live'
+              ? 'Post metrics updated'
+              : data.analytics.source === 'partial'
+                ? 'Partial metrics loaded'
+                : 'Metrics unavailable',
+          description:
+            data.analytics.note ||
+            `Views: ${data.analytics.views ?? '—'} • Likes: ${data.analytics.likes ?? '—'} • Comments: ${data.analytics.comments ?? '—'}`,
+        });
+      }
+    } catch (error) {
+      toast({
+        title: 'Metric refresh failed',
+        description: error instanceof Error ? error.message : 'Network error refreshing metrics.',
+        variant: 'destructive',
+      });
+    } finally {
+      setSyncingPostId(null);
+    }
+  };
 
   const handleTabChange = (tab: HistoryTab) => {
     router.replace(`/history?tab=${tab}`);
@@ -246,6 +354,11 @@ function HistoryPageContent() {
             setPostsPage(1);
           }}
           isLoading={isLoadingPosts}
+          analyticsSummary={analyticsSummary}
+          isSyncingAnalytics={isSyncingAnalytics}
+          syncingPostId={syncingPostId}
+          onSyncAllAnalytics={handleSyncAllAnalytics}
+          onSyncPostAnalytics={handleSyncPostAnalytics}
         />
       )}
     </div>

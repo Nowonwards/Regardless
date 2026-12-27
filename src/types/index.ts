@@ -251,6 +251,55 @@ export interface PostAssetStatus {
   reel?: AssetState;
 }
 
+export interface PostAnalytics {
+  views: number | null;
+  impressions: number | null;
+  reach: number | null;
+  likes: number | null;
+  comments: number | null;
+  shares: number | null;
+  saves: number | null;
+  clicks: number | null;
+  outboundClicks: number | null;
+  engagementRate: number | null;
+  platformPostId: string | null;
+  platformUrl: string | null;
+  fetchedAt: string;
+  source: 'live' | 'partial' | 'unavailable';
+  note?: string;
+}
+
+export interface PlatformAnalyticsBreakdown {
+  platform: Platform;
+  publishedCount: number;
+  trackedCount: number;
+  views: number;
+  likes: number;
+  comments: number;
+  shares: number;
+  saves: number;
+  clicks: number;
+  outboundClicks: number;
+}
+
+export interface AnalyticsSummary {
+  totalPublished: number;
+  trackedPosts: number;
+  totals: {
+    views: number;
+    impressions: number;
+    reach: number;
+    likes: number;
+    comments: number;
+    shares: number;
+    saves: number;
+    clicks: number;
+    outboundClicks: number;
+  };
+  byPlatform: Record<Platform, PlatformAnalyticsBreakdown>;
+  lastSyncedAt: string | null;
+}
+
 export interface PostContent {
   slides: Slide[];
   caption: string;
@@ -267,6 +316,7 @@ export interface PostContent {
   boardId?: string;
   boardName?: string;
   affiliateDisclosure?: boolean;
+  analytics?: PostAnalytics;
 }
 
 export interface PinterestBoard {

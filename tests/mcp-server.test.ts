@@ -3,6 +3,9 @@ const mockUserFindUnique = jest.fn();
 const mockPostCreate = jest.fn();
 const mockPostFindMany = jest.fn();
 const mockListPinterestBoards = jest.fn();
+const mockGetPlatformConnectionStatus = jest.fn();
+const mockSyncSinglePostAnalytics = jest.fn();
+const mockSyncUserAnalytics = jest.fn();
 
 jest.mock('@/lib/prisma', () => ({
   prisma: {
@@ -16,7 +19,17 @@ jest.mock('@/lib/prisma', () => ({
 
 jest.mock('@/lib/composio', () => ({
   listPinterestBoards: (...args: unknown[]) => mockListPinterestBoards(...args),
+  getPlatformConnectionStatus: (...args: unknown[]) => mockGetPlatformConnectionStatus(...args),
 }));
+
+jest.mock('@/lib/analytics', () => {
+  const actual = jest.requireActual('@/lib/analytics');
+  return {
+    ...actual,
+    syncSinglePostAnalytics: (...args: unknown[]) => mockSyncSinglePostAnalytics(...args),
+    syncUserAnalytics: (...args: unknown[]) => mockSyncUserAnalytics(...args),
+  };
+});
 
 import { createMcpToken, verifyMcpToken } from '@/lib/mcp-auth';
 import { handleMcpJsonRpc, MCP_TOOLS } from '@/lib/mcp/server';
@@ -33,6 +46,10 @@ describe('Regardless MCP auth & server tools', () => {
       { id: 'board-desk', name: 'Desk Setup Finds' },
       { id: 'board-tech', name: 'Tech Gear Picks' },
     ]);
+    mockGetPlatformConnectionStatus.mockImplementation(async (_u: string, p: string) => ({
+      connected: p !== 'PINTEREST',
+      connectedAccountId: p !== 'PINTEREST' ? `acc-${p.toLowerCase()}` : undefined,
+    }));
     mockPostCreate.mockImplementation(async ({ data }: any) => ({
       id: `post-${Math.random().toString(36).slice(2, 7)}`,
       title: data.title,
@@ -59,14 +76,23 @@ describe('Regardless MCP auth & server tools', () => {
     expect(await verifyMcpToken('invalid-token')).toBeNull();
   });
 
-  it('responds to initialize and lists all 7 MCP tools', async () => {
+  it('responds to initialize and lists all 12 MCP tools', async () => {
     const init = await handleMcpJsonRpc({ jsonrpc: '2.0', id: 1, method: 'initialize' }, testUser);
     expect((init?.result as any)?.serverInfo?.name).toBe('regardless-mcp');
 
     const listed = await handleMcpJsonRpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, testUser);
-    expect((listed?.result as any)?.tools).toHaveLength(MCP_TOOLS.length);
-    expect((listed?.result as any)?.tools.map((t: any) => t.name)).toContain(
-      'batch_create_pins_from_csv'
+    const toolNames = (listed?.result as any)?.tools.map((t: any) => t.name);
+    expect(toolNames).toHaveLength(MCP_TOOLS.length);
+    expect(MCP_TOOLS.length).toBe(12);
+    expect(toolNames).toEqual(
+      expect.arrayContaining([
+        'list_connected_platforms',
+        'create_post',
+        'list_posts',
+        'get_post_analytics',
+        'get_analytics_summary',
+        'batch_create_pins_from_csv',
+      ])
     );
   });
 
@@ -135,5 +161,170 @@ describe('Regardless MCP auth & server tools', () => {
     const t0 = new Date(payload.created[0].scheduledAt).getTime();
     const t1 = new Date(payload.created[1].scheduledAt).getTime();
     expect(Math.round((t1 - t0) / (1000 * 60 * 60))).toBe(6);
+  });
+
+  it('lists connected platforms with native formats', async () => {
+    const res = await handleMcpJsonRpc(
+      {
+        jsonrpc: '2.0',
+        id: 5,
+        method: 'tools/call',
+        params: { name: 'list_connected_platforms', arguments: {} },
+      },
+      testUser
+    );
+    const payload = JSON.parse((res?.result as any).content[0].text);
+    expect(payload.count).toBe(3);
+    const li = payload.platforms.find((p: any) => p.platform === 'LINKEDIN');
+    const pin = payload.platforms.find((p: any) => p.platform === 'PINTEREST');
+    expect(li.connected).toBe(true);
+    expect(li.allowedFormats).toEqual(['text', 'single-image', 'carousel']);
+    expect(pin.connected).toBe(false);
+    expect(pin.allowedFormats).toEqual(['pin']);
+  });
+
+  it('creates native posts for LinkedIn, Instagram, and Pinterest via create_post', async () => {
+    const liRes = await handleMcpJsonRpc(
+      {
+        jsonrpc: '2.0',
+        id: 6,
+        method: 'tools/call',
+        params: {
+          name: 'create_post',
+          arguments: {
+            platform: 'LINKEDIN',
+            format: 'video', // should clamp to text on LinkedIn
+            title: 'Engineering Tradeoffs',
+            caption: 'Short, sharp systems insight.',
+            hashtags: ['engineering', 'architecture'],
+          },
+        },
+      },
+      testUser
+    );
+    const liPayload = JSON.parse((liRes?.result as any).content[0].text);
+    expect(liPayload.success).toBe(true);
+    expect(liPayload.format).toBe('text');
+    expect(liPayload.slideCount).toBe(0);
+
+    const igRes = await handleMcpJsonRpc(
+      {
+        jsonrpc: '2.0',
+        id: 7,
+        method: 'tools/call',
+        params: {
+          name: 'create_post',
+          arguments: {
+            platform: 'INSTAGRAM',
+            format: 'carousel',
+            title: '3 API Tips',
+            caption: 'Save this carousel for later.',
+            slides: [
+              { headline: 'Hook', body: 'Read this first' },
+              { headline: 'Tip 1', body: 'Use pagination' },
+            ],
+          },
+        },
+      },
+      testUser
+    );
+    const igPayload = JSON.parse((igRes?.result as any).content[0].text);
+    expect(igPayload.success).toBe(true);
+    expect(igPayload.slideCount).toBe(2);
+    expect(igPayload.aspectRatio).toBe('4:5');
+
+    const pinRes = await handleMcpJsonRpc(
+      {
+        jsonrpc: '2.0',
+        id: 8,
+        method: 'tools/call',
+        params: {
+          name: 'create_post',
+          arguments: {
+            platform: 'PINTEREST',
+            title: 'Desk Organizer',
+            caption: 'Clean workspace essentials.',
+            destination_url: 'https://shop.example.com/organizer?ref=1',
+            affiliate_disclosure: true,
+          },
+        },
+      },
+      testUser
+    );
+    const pinPayload = JSON.parse((pinRes?.result as any).content[0].text);
+    expect(pinPayload.success).toBe(true);
+    expect(pinPayload.destinationUrl).toBe('https://shop.example.com/organizer?ref=1');
+  });
+
+  it('lists all posts with live URLs and cached analytics', async () => {
+    mockPostFindMany.mockResolvedValue([
+      {
+        id: 'p-ig-1',
+        title: 'Published IG Post',
+        platform: 'INSTAGRAM',
+        status: 'POSTED',
+        scheduledAt: null,
+        publishedAt: new Date('2026-12-26T10:00:00Z'),
+        updatedAt: new Date('2026-12-26T10:00:00Z'),
+        content: {
+          format: 'carousel',
+          caption: 'My published carousel caption',
+          slides: [{ id: 's1' }, { id: 's2' }],
+          analytics: { views: 2100, likes: 120, comments: 15, source: 'live' },
+        },
+        publishAttempts: [
+          { status: 'success', response: { postId: 'ig-99', url: 'https://instagram.com/p/99/' } },
+        ],
+      },
+    ]);
+
+    const res = await handleMcpJsonRpc(
+      {
+        jsonrpc: '2.0',
+        id: 9,
+        method: 'tools/call',
+        params: { name: 'list_posts', arguments: { platform: 'INSTAGRAM' } },
+      },
+      testUser
+    );
+    const payload = JSON.parse((res?.result as any).content[0].text);
+    expect(payload.count).toBe(1);
+    expect(payload.posts[0].platformUrl).toBe('https://instagram.com/p/99/');
+    expect(payload.posts[0].analytics.views).toBe(2100);
+    expect(payload.posts[0].slideCount).toBe(2);
+  });
+
+  it('fetches single-post and summary analytics via MCP tools', async () => {
+    mockSyncSinglePostAnalytics.mockResolvedValue({
+      postId: 'p-ig-1',
+      platform: 'INSTAGRAM',
+      analytics: { views: 2400, likes: 140, source: 'live' },
+    });
+    mockSyncUserAnalytics.mockResolvedValue({
+      summary: { totalPublished: 3, trackedPosts: 2, totals: { views: 5400 } },
+      posts: [],
+    });
+
+    const single = await handleMcpJsonRpc(
+      {
+        jsonrpc: '2.0',
+        id: 10,
+        method: 'tools/call',
+        params: { name: 'get_post_analytics', arguments: { post_id: 'p-ig-1', refresh: true } },
+      },
+      testUser
+    );
+    expect(JSON.parse((single?.result as any).content[0].text).analytics.views).toBe(2400);
+
+    const summary = await handleMcpJsonRpc(
+      {
+        jsonrpc: '2.0',
+        id: 11,
+        method: 'tools/call',
+        params: { name: 'get_analytics_summary', arguments: { refresh: false } },
+      },
+      testUser
+    );
+    expect(JSON.parse((summary?.result as any).content[0].text).summary.totals.views).toBe(5400);
   });
 });

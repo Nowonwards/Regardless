@@ -92,14 +92,14 @@ export function McpIntegrationCard() {
           <div>
             <CardTitle className="flex items-center gap-2">
               <Terminal className="h-5 w-5" />
-              Regardless MCP Server &amp; Affiliate Sheet
+              Regardless MCP Server
             </CardTitle>
             <CardDescription>
-              Connect AI agents (Antigravity, Claude, automations) to create Pinterest affiliate Pins directly from a product sheet.
+              Connect AI agents (Antigravity, Claude, automations) to create posts across Instagram, LinkedIn, and Pinterest, inspect all posts, pull view &amp; engagement analytics, and batch-import affiliate sheets.
             </CardDescription>
           </div>
           <Badge variant="outline" className="font-mono text-[10px] uppercase rounded-none">
-            {tools.length || 7} tools
+            {tools.length || 12} tools
           </Badge>
         </div>
       </CardHeader>

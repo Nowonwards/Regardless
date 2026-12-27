@@ -1,11 +1,21 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { listPinterestBoards } from '@/lib/composio';
+import { listPinterestBoards, getPlatformConnectionStatus } from '@/lib/composio';
 import { getResolvedAiCredentials } from '@/lib/ai-config';
 import { critiquePostDraft } from '@/lib/agents/critic';
 import { publishSinglePost } from '@/lib/jobs/scheduler';
 import { buildSlideOgImageUrl } from '@/lib/og/slide-generator';
 import { parseCreativeDirection } from '@/lib/creative-direction';
+import {
+  extractPublishReference,
+  syncSinglePostAnalytics,
+  syncUserAnalytics,
+} from '@/lib/analytics';
+import {
+  enforcePlatformFormat,
+  getPlatformSpec,
+  PLATFORM_SPECS,
+} from '@/lib/platform-specs';
 import {
   appendAffiliateDisclosure,
   parseAffiliateSheetCsv,
@@ -14,7 +24,7 @@ import {
   validateAffiliateDestinationUrl,
 } from '@/lib/pinterest-affiliate';
 import type { AuthUser } from '@/lib/auth';
-import type { Platform, PostContent, PostStatus, PinterestBoard } from '@/types';
+import type { Platform, PostContent, PostStatus, PinterestBoard, Slide } from '@/types';
 
 export interface McpJsonRpcRequest {
   jsonrpc?: string;
@@ -37,6 +47,135 @@ export interface McpJsonRpcResponse {
 export const MCP_PROTOCOL_VERSION = '2024-11-05';
 
 export const MCP_TOOLS = [
+  {
+    name: 'list_connected_platforms',
+    description:
+      'List all supported social media platforms (INSTAGRAM, LINKEDIN, PINTEREST), their live connection status via Composio, and their native formats and character limits.',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'create_post',
+    description:
+      'Create a platform-native post draft across Instagram (carousel, single-image, video), LinkedIn (text, single-image, carousel), or Pinterest (2:3 affiliate Pin). Enforces native platform formats, renders OG fallback graphics when images are omitted, and optionally schedules or fact-checks.',
+    inputSchema: {
+      type: 'object',
+      required: ['platform', 'title', 'caption'],
+      properties: {
+        platform: {
+          type: 'string',
+          enum: ['INSTAGRAM', 'LINKEDIN', 'PINTEREST'],
+          description: 'Target social media platform',
+        },
+        title: { type: 'string', description: 'Internal title (or SEO Pin title <=100 chars on Pinterest)' },
+        caption: { type: 'string', description: 'Post caption, LinkedIn copy, or Pinterest description' },
+        format: {
+          type: 'string',
+          enum: ['carousel', 'single-image', 'text', 'video', 'pin'],
+          description: 'Optional format (automatically clamped to formats natively supported by platform)',
+        },
+        slides: {
+          type: 'array',
+          description: 'Optional array of slide objects for carousels or visual posts',
+          items: {
+            type: 'object',
+            properties: {
+              headline: { type: 'string' },
+              body: { type: 'string' },
+              image_url: { type: 'string' },
+              alt_text: { type: 'string' },
+            },
+          },
+        },
+        image_url: { type: 'string', description: 'Optional single image URL when slides[] is omitted' },
+        hashtags: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Relevant hashtags (clamped to platform recommendation)',
+        },
+        alt_texts: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Accessibility alt texts corresponding to slides',
+        },
+        destination_url: {
+          type: 'string',
+          description: 'Pinterest only: direct affiliate/destination URL',
+        },
+        board_id: { type: 'string', description: 'Pinterest only: target board ID' },
+        board_name: { type: 'string', description: 'Pinterest only: target board name' },
+        affiliate_disclosure: {
+          type: 'boolean',
+          default: false,
+          description: 'Pinterest only: append FTC #affiliate disclosure',
+        },
+        scheduled_at: {
+          type: 'string',
+          description: 'Optional ISO-8601 future timestamp to schedule the post immediately',
+        },
+        run_fact_check: {
+          type: 'boolean',
+          default: false,
+          description: 'Run the AI fact-check critic on the created draft',
+        },
+      },
+    },
+  },
+  {
+    name: 'list_posts',
+    description:
+      'Fetch all posts the user has created across Instagram, LinkedIn, and Pinterest (drafts, approved, scheduled, posted, and failed), including live URLs and post analytics (views, likes, comments, saves, shares, clicks).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        platform: { type: 'string', enum: ['INSTAGRAM', 'LINKEDIN', 'PINTEREST'] },
+        status: {
+          type: 'string',
+          enum: ['IDEA', 'SELECTED', 'DRAFTED', 'IN_REVISION', 'APPROVED', 'SCHEDULED', 'POSTED', 'FAILED'],
+        },
+        search: { type: 'string', description: 'Optional title filter' },
+        include_analytics: { type: 'boolean', default: true },
+        limit: { type: 'number', default: 25 },
+      },
+    },
+  },
+  {
+    name: 'get_post_analytics',
+    description:
+      'Fetch live or cached engagement analytics (views/impressions, reach, likes, comments, shares, saves, clicks, outbound clicks, engagement rate) for a single published post.',
+    inputSchema: {
+      type: 'object',
+      required: ['post_id'],
+      properties: {
+        post_id: { type: 'string' },
+        refresh: {
+          type: 'boolean',
+          default: true,
+          description: 'When true, fetches fresh metrics from Composio; when false, returns cached metrics if fresh.',
+        },
+      },
+    },
+  },
+  {
+    name: 'get_analytics_summary',
+    description:
+      'Fetch aggregate and per-post analytics across all published posts (Instagram, LinkedIn, Pinterest), including per-platform breakdowns and total views, likes, comments, saves, shares, and clicks.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        platform: { type: 'string', enum: ['INSTAGRAM', 'LINKEDIN', 'PINTEREST'] },
+        refresh: {
+          type: 'boolean',
+          default: false,
+          description: 'When true, pulls fresh metrics from Composio (up to 20 most recent posts).',
+        },
+        limit: { type: 'number', default: 50 },
+      },
+    },
+  },
   {
     name: 'list_pinterest_boards',
     description:
@@ -387,6 +526,194 @@ async function createPinDraftRecord(params: {
   };
 }
 
+async function createMultiPlatformDraftRecord(params: {
+  userId: string;
+  platform: Platform;
+  title: string;
+  caption: string;
+  format?: string;
+  slides?: Array<{
+    headline?: string;
+    body?: string;
+    image_url?: string;
+    alt_text?: string;
+  }>;
+  imageUrl?: string;
+  hashtags?: string[];
+  altTexts?: string[];
+  destinationUrl?: string;
+  boardId?: string;
+  boardName?: string;
+  affiliateDisclosure?: boolean;
+  scheduledAt?: string;
+  runFactCheck?: boolean;
+}) {
+  const spec = getPlatformSpec(params.platform);
+  const rawTitle = params.title.trim();
+  const rawCaption = params.caption.trim();
+  if (!rawTitle) {
+    throw new Error('title is required.');
+  }
+  if (!rawCaption) {
+    throw new Error('caption is required.');
+  }
+
+  if (params.platform === 'PINTEREST') {
+    if (!params.destinationUrl) {
+      throw new Error('destination_url is required when creating a Pinterest Pin.');
+    }
+    const board = await resolveBoardSelection(params.userId, params.boardId, params.boardName);
+    const firstSlide = Array.isArray(params.slides) && params.slides.length > 0 ? params.slides[0] : undefined;
+    return createPinDraftRecord({
+      userId: params.userId,
+      title: rawTitle,
+      description: rawCaption,
+      destinationUrl: params.destinationUrl,
+      imageUrl: firstSlide?.image_url || params.imageUrl,
+      headline: firstSlide?.headline || rawTitle,
+      body: firstSlide?.body || undefined,
+      boardId: board.boardId,
+      boardName: board.boardName,
+      hashtags: params.hashtags,
+      altText: firstSlide?.alt_text || params.altTexts?.[0],
+      affiliateDisclosure: Boolean(params.affiliateDisclosure),
+      scheduledAt: params.scheduledAt,
+      runFactCheck: params.runFactCheck,
+    });
+  }
+
+  const format = enforcePlatformFormat(params.format, params.platform);
+  const safeTitle = rawTitle.slice(0, spec.maxTitleChars ?? 160);
+  const safeCaption = rawCaption.slice(0, spec.maxCaptionChars);
+  const safeTags = (Array.isArray(params.hashtags) ? params.hashtags : [])
+    .map((t) => t.trim().replace(/\s+/g, ''))
+    .filter(Boolean)
+    .map((t) => (t.startsWith('#') ? t : `#${t}`))
+    .slice(0, spec.maxHashtags);
+
+  const rawSlides = Array.isArray(params.slides) ? params.slides : [];
+  const direction = parseCreativeDirection({
+    theme: 'editorial',
+    visualMode: params.imageUrl || rawSlides.some((s) => s.image_url) ? 'photography' : 'typography',
+  });
+
+  let slides: Slide[] = [];
+  if (!(params.platform === 'LINKEDIN' && format === 'text')) {
+    const sourceSlides =
+      rawSlides.length > 0
+        ? rawSlides
+        : [
+            {
+              headline: safeTitle,
+              body: safeCaption.slice(0, 220),
+              image_url: params.imageUrl,
+              alt_text: params.altTexts?.[0] || safeTitle,
+            },
+          ];
+
+    const total = format === 'single-image' ? 1 : Math.min(10, sourceSlides.length);
+    slides = sourceSlides.slice(0, total).map((s, idx) => {
+      const headline = (s.headline?.trim() || (idx === 0 ? safeTitle : `${safeTitle} (${idx + 1})`)).slice(0, 120);
+      const body = (s.body?.trim() || (idx === 0 ? safeCaption.slice(0, 220) : '')).slice(0, 260);
+      const altText = (s.alt_text?.trim() || params.altTexts?.[idx] || headline).slice(0, 500);
+      const imageUrl =
+        s.image_url?.trim() ||
+        buildSlideOgImageUrl({
+          headline,
+          take: body,
+          slideNumber: idx + 1,
+          totalSlides: total,
+          handle: direction.handle || '@regardless.ai',
+          direction,
+          aspectRatio: spec.aspectRatio,
+        });
+
+      return {
+        id: `slide-${idx + 1}`,
+        type: 'mixed',
+        imageUrl,
+        headline,
+        body,
+        text: headline,
+        altText,
+        order: idx + 1,
+      };
+    });
+  }
+
+  let status: PostStatus = 'DRAFTED';
+  let scheduledDate: Date | null = null;
+  if (params.scheduledAt) {
+    const parsed = new Date(params.scheduledAt);
+    if (!isNaN(parsed.getTime()) && parsed.getTime() > Date.now()) {
+      status = 'SCHEDULED';
+      scheduledDate = parsed;
+    }
+  }
+
+  let content: PostContent = {
+    format,
+    slides,
+    caption: safeCaption,
+    hashtags: safeTags,
+    altTexts: slides.map((s) => s.altText || s.headline || safeTitle),
+    creativeDirection: direction,
+  };
+
+  if (params.runFactCheck) {
+    try {
+      const aiCreds = await getResolvedAiCredentials(params.userId);
+      const critique = await critiquePostDraft({
+        title: safeTitle,
+        content,
+        platform: params.platform,
+        userPrompt: `Create a ${spec.name} ${format} post for: ${safeTitle}`,
+        existingSources: [],
+        aiCreds,
+        userId: params.userId,
+        enableExtraSearch: false,
+      });
+      content = { ...content, critique };
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  const post = await prisma.post.create({
+    data: {
+      userId: params.userId,
+      platform: params.platform,
+      status,
+      title: safeTitle,
+      content: content as unknown as Prisma.InputJsonValue,
+      scheduledAt: scheduledDate,
+      currentVersion: 1,
+      versions: {
+        create: {
+          version: 1,
+          content: content as unknown as Prisma.InputJsonValue,
+          feedback: 'Created via Regardless MCP',
+        },
+      },
+    },
+    select: {
+      id: true,
+      title: true,
+      platform: true,
+      status: true,
+      scheduledAt: true,
+      createdAt: true,
+    },
+  });
+
+  return {
+    post,
+    format,
+    slideCount: slides.length,
+    aspectRatio: spec.aspectRatio,
+  };
+}
+
 /**
  * Handles a single MCP JSON-RPC 2.0 request for an authenticated Regardless user.
  */
@@ -416,7 +743,7 @@ export async function handleMcpJsonRpc(
         },
         serverInfo: {
           name: 'regardless-mcp',
-          version: '1.0.0',
+          version: '1.1.0',
         },
       },
     };
@@ -453,6 +780,163 @@ export async function handleMcpJsonRpc(
     : {}) as Record<string, any>;
 
   try {
+    if (toolName === 'list_connected_platforms') {
+      const platforms: Platform[] = ['INSTAGRAM', 'LINKEDIN', 'PINTEREST'];
+      const results = await Promise.all(
+        platforms.map(async (platform) => {
+          const spec = PLATFORM_SPECS[platform];
+          const status = await getPlatformConnectionStatus(user.id, platform).catch(() => ({
+            connected: false,
+            connectedAccountId: undefined,
+          }));
+          return {
+            platform,
+            name: spec.name,
+            connected: status.connected,
+            connectedAccountId: status.connectedAccountId || null,
+            allowedFormats: spec.allowedFormats,
+            defaultFormat: spec.defaultFormat,
+            aspectRatio: spec.aspectRatio,
+            maxCaptionChars: spec.maxCaptionChars,
+            maxHashtags: spec.maxHashtags,
+          };
+        })
+      );
+
+      return {
+        jsonrpc: '2.0',
+        id,
+        result: textResult({ count: results.length, platforms: results }),
+      };
+    }
+
+    if (toolName === 'create_post') {
+      const platformRaw = String(args.platform || '').toUpperCase() as Platform;
+      if (!['INSTAGRAM', 'LINKEDIN', 'PINTEREST'].includes(platformRaw)) {
+        return {
+          jsonrpc: '2.0',
+          id,
+          result: textResult({ error: 'platform must be INSTAGRAM, LINKEDIN, or PINTEREST.' }, true),
+        };
+      }
+
+      const created = await createMultiPlatformDraftRecord({
+        userId: user.id,
+        platform: platformRaw,
+        title: String(args.title || ''),
+        caption: String(args.caption || ''),
+        format: typeof args.format === 'string' ? args.format : undefined,
+        slides: Array.isArray(args.slides) ? args.slides : undefined,
+        imageUrl: typeof args.image_url === 'string' ? args.image_url : undefined,
+        hashtags: Array.isArray(args.hashtags) ? args.hashtags.map(String) : undefined,
+        altTexts: Array.isArray(args.alt_texts) ? args.alt_texts.map(String) : undefined,
+        destinationUrl: typeof args.destination_url === 'string' ? args.destination_url : undefined,
+        boardId: typeof args.board_id === 'string' ? args.board_id : undefined,
+        boardName: typeof args.board_name === 'string' ? args.board_name : undefined,
+        affiliateDisclosure: Boolean(args.affiliate_disclosure),
+        scheduledAt: typeof args.scheduled_at === 'string' ? args.scheduled_at : undefined,
+        runFactCheck: Boolean(args.run_fact_check),
+      });
+
+      return {
+        jsonrpc: '2.0',
+        id,
+        result: textResult({ success: true, ...created }),
+      };
+    }
+
+    if (toolName === 'list_posts') {
+      const where: Record<string, unknown> = { userId: user.id };
+      if (args.platform) where.platform = args.platform as Platform;
+      if (args.status) where.status = args.status as PostStatus;
+      if (typeof args.search === 'string' && args.search.trim().length > 0) {
+        where.title = { contains: args.search.trim(), mode: 'insensitive' };
+      }
+      const includeAnalytics = args.include_analytics !== false;
+      const limit = Math.min(100, Math.max(1, Number(args.limit) || 25));
+
+      const posts = await prisma.post.findMany({
+        where,
+        orderBy: [{ publishedAt: 'desc' }, { updatedAt: 'desc' }],
+        take: limit,
+        select: {
+          id: true,
+          title: true,
+          platform: true,
+          status: true,
+          scheduledAt: true,
+          publishedAt: true,
+          updatedAt: true,
+          content: true,
+          publishAttempts: {
+            orderBy: { attemptedAt: 'desc' },
+            select: { status: true, response: true },
+          },
+        },
+      });
+
+      const summaries = posts.map((p) => {
+        const c = (p.content || {}) as Partial<PostContent>;
+        const { platformPostId, platformUrl } = extractPublishReference({
+          content: c,
+          publishAttempts: p.publishAttempts,
+        });
+        const caption = typeof c.caption === 'string' ? c.caption : '';
+        return {
+          id: p.id,
+          title: p.title,
+          platform: p.platform,
+          status: p.status,
+          format: c.format ?? null,
+          captionPreview: caption.slice(0, 160),
+          slideCount: Array.isArray(c.slides) ? c.slides.length : 0,
+          destinationUrl: c.destinationUrl || null,
+          boardName: c.boardName || null,
+          factScore: c.critique?.overallScore ?? null,
+          platformPostId,
+          platformUrl,
+          scheduledAt: p.scheduledAt,
+          publishedAt: p.publishedAt,
+          updatedAt: p.updatedAt,
+          ...(includeAnalytics ? { analytics: c.analytics ?? null } : {}),
+        };
+      });
+
+      return {
+        jsonrpc: '2.0',
+        id,
+        result: textResult({ count: summaries.length, posts: summaries }),
+      };
+    }
+
+    if (toolName === 'get_post_analytics') {
+      const postId = String(args.post_id || '').trim();
+      if (!postId) {
+        return { jsonrpc: '2.0', id, result: textResult({ error: 'post_id is required' }, true) };
+      }
+      const result = await syncSinglePostAnalytics(user.id, postId, {
+        forceRefresh: args.refresh !== false,
+      });
+      if (!result) {
+        return { jsonrpc: '2.0', id, result: textResult({ error: 'Post not found' }, true) };
+      }
+      return { jsonrpc: '2.0', id, result: textResult(result) };
+    }
+
+    if (toolName === 'get_analytics_summary') {
+      const platform =
+        typeof args.platform === 'string' &&
+        ['INSTAGRAM', 'LINKEDIN', 'PINTEREST'].includes(args.platform.toUpperCase())
+          ? (args.platform.toUpperCase() as Platform)
+          : undefined;
+      const result = await syncUserAnalytics(user.id, {
+        platform,
+        refresh: Boolean(args.refresh),
+        limit: Number(args.limit) || 50,
+      });
+      return { jsonrpc: '2.0', id, result: textResult(result) };
+    }
+
     if (toolName === 'list_pinterest_boards') {
       const boards = await listPinterestBoards(user.id);
       return {
@@ -618,11 +1102,19 @@ export async function handleMcpJsonRpc(
           publishedAt: true,
           updatedAt: true,
           content: true,
+          publishAttempts: {
+            orderBy: { attemptedAt: 'desc' },
+            select: { status: true, response: true },
+          },
         },
       });
 
       const summaries = posts.map((p) => {
         const c = (p.content || {}) as Partial<PostContent>;
+        const { platformUrl } = extractPublishReference({
+          content: c,
+          publishAttempts: p.publishAttempts,
+        });
         return {
           id: p.id,
           title: p.title,
@@ -632,6 +1124,8 @@ export async function handleMcpJsonRpc(
           destinationUrl: c.destinationUrl || null,
           boardName: c.boardName || null,
           factScore: c.critique?.overallScore ?? null,
+          platformUrl,
+          analytics: c.analytics ?? null,
           scheduledAt: p.scheduledAt,
           publishedAt: p.publishedAt,
           updatedAt: p.updatedAt,

@@ -16,7 +16,7 @@ import {
 import { saveAssetFile } from './storage/local-storage';
 import { decryptSecret } from './crypto';
 import { appendAffiliateDisclosure } from './pinterest-affiliate';
-import type { PinterestBoard } from '@/types';
+import type { PinterestBoard, PostAnalytics } from '@/types';
 
 export type { SlideTypographyData };
 export { buildGeminiImagePrompt };
@@ -801,6 +801,466 @@ export async function publishToPlatform(
   } catch (err) {
     const formatted = formatComposioError(err);
     throw new Error(formatted);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Cross-platform post analytics via Composio
+// ---------------------------------------------------------------------------
+
+function toOptionalNumber(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
+    return value;
+  }
+  if (typeof value === 'string' && value.trim().length > 0) {
+    const parsed = Number(value.replace(/,/g, '').trim());
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      return parsed;
+    }
+  }
+  return null;
+}
+
+function computeEngagementRate(
+  views: number | null,
+  likes: number | null,
+  comments: number | null,
+  shares: number | null,
+  saves: number | null,
+  clicks: number | null
+): number | null {
+  if (views === null || views <= 0) return null;
+  const total =
+    (likes ?? 0) + (comments ?? 0) + (shares ?? 0) + (saves ?? 0) + (clicks ?? 0);
+  return Number(((total / views) * 100).toFixed(2));
+}
+
+function parseInstagramInsightsMap(data: unknown): Record<string, number> {
+  const metrics: Record<string, number> = {};
+  if (!data || typeof data !== 'object') return metrics;
+
+  const record = data as Record<string, unknown>;
+  const items = Array.isArray(record.data)
+    ? record.data
+    : Array.isArray(data)
+      ? data
+      : null;
+
+  if (items) {
+    for (const entry of items) {
+      if (!entry || typeof entry !== 'object') continue;
+      const e = entry as Record<string, unknown>;
+      const name = typeof e.name === 'string' ? e.name.toLowerCase() : '';
+      if (!name) continue;
+      const valuesArr = Array.isArray(e.values) ? e.values : [];
+      const firstVal =
+        valuesArr.length > 0 && valuesArr[0] && typeof valuesArr[0] === 'object'
+          ? (valuesArr[0] as Record<string, unknown>).value
+          : undefined;
+      const totalVal =
+        e.total_value && typeof e.total_value === 'object'
+          ? (e.total_value as Record<string, unknown>).value
+          : undefined;
+      const num = toOptionalNumber(firstVal ?? totalVal ?? e.value);
+      if (num !== null) metrics[name] = num;
+    }
+    return metrics;
+  }
+
+  for (const [key, val] of Object.entries(record)) {
+    const num = toOptionalNumber(val);
+    if (num !== null) metrics[key.toLowerCase()] = num;
+  }
+  return metrics;
+}
+
+function parsePinterestMetricsObject(data: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!data || typeof data !== 'object') return out;
+  const rec = data as Record<string, unknown>;
+  const allObj = rec.all && typeof rec.all === 'object' ? (rec.all as Record<string, unknown>) : null;
+  const pinMetrics =
+    rec.pin_metrics && typeof rec.pin_metrics === 'object'
+      ? (rec.pin_metrics as Record<string, unknown>)
+      : null;
+
+  const candidates = [
+    allObj?.summary_metrics,
+    allObj?.lifetime_metrics,
+    rec.summary_metrics,
+    rec.lifetime_metrics,
+    rec.metrics,
+    pinMetrics?.lifetime_metrics,
+    pinMetrics?.['90d'],
+    rec,
+  ];
+
+  for (const candidate of candidates) {
+    if (!candidate || typeof candidate !== 'object') continue;
+    for (const [k, v] of Object.entries(candidate as Record<string, unknown>)) {
+      const key = k.toUpperCase();
+      if (out[key] !== undefined) continue;
+      const num = toOptionalNumber(v);
+      if (num !== null) out[key] = num;
+    }
+  }
+  return out;
+}
+
+function formatUtcDate(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
+function buildEmptyAnalytics(
+  platformPostId: string,
+  platformUrl: string | null,
+  note?: string
+): PostAnalytics {
+  return {
+    views: null,
+    impressions: null,
+    reach: null,
+    likes: null,
+    comments: null,
+    shares: null,
+    saves: null,
+    clicks: null,
+    outboundClicks: null,
+    engagementRate: null,
+    platformPostId,
+    platformUrl,
+    fetchedAt: new Date().toISOString(),
+    source: 'unavailable',
+    ...(note ? { note } : {}),
+  };
+}
+
+async function fetchInstagramAnalytics(
+  session: Awaited<ReturnType<typeof composioClient.create>>,
+  platformPostId: string,
+  platformUrl: string | null
+): Promise<PostAnalytics> {
+  let likes: number | null = null;
+  let comments: number | null = null;
+  let resolvedUrl = platformUrl;
+
+  try {
+    const mediaRes = await session.execute('INSTAGRAM_GET_IG_MEDIA', {
+      ig_media_id: platformPostId,
+      fields: 'id,like_count,comments_count,permalink,media_type,timestamp',
+    });
+    if (!mediaRes?.error && mediaRes?.data && typeof mediaRes.data === 'object') {
+      const data = mediaRes.data as Record<string, unknown>;
+      likes = toOptionalNumber(data.like_count ?? data.likes);
+      comments = toOptionalNumber(data.comments_count ?? data.comments);
+      if (typeof data.permalink === 'string' && data.permalink) {
+        resolvedUrl = data.permalink;
+      }
+    }
+  } catch {
+    // Best effort: continue to insights lookup
+  }
+
+  let insightMap: Record<string, number> = {};
+  const insightAttempts: Array<{ tool: string; args: Record<string, unknown> }> = [
+    {
+      tool: 'INSTAGRAM_GET_IG_MEDIA_INSIGHTS',
+      args: { ig_media_id: platformPostId, metric: 'views,reach,saved,shares,total_interactions' },
+    },
+    {
+      tool: 'INSTAGRAM_GET_IG_MEDIA_INSIGHTS',
+      args: { ig_media_id: platformPostId, metric: 'impressions,reach,saved,shares' },
+    },
+    {
+      tool: 'INSTAGRAM_GET_POST_INSIGHTS',
+      args: { media_id: platformPostId, metric: 'impressions,reach,saved' },
+    },
+  ];
+
+  for (const attempt of insightAttempts) {
+    try {
+      const res = await session.execute(attempt.tool, attempt.args);
+      if (!res?.error && res?.data) {
+        const parsed = parseInstagramInsightsMap(res.data);
+        if (Object.keys(parsed).length > 0) {
+          insightMap = { ...parsed, ...insightMap };
+          if (parsed.views !== undefined || parsed.impressions !== undefined || parsed.reach !== undefined) {
+            break;
+          }
+        }
+      }
+    } catch {
+      // Try next compatible insights slug/metric set
+    }
+  }
+
+  const parsedViews = insightMap.views ?? null;
+  const impressions = insightMap.impressions ?? null;
+  const reach = insightMap.reach ?? null;
+  const saves = insightMap.saved ?? insightMap.saves ?? null;
+  const shares = insightMap.shares ?? null;
+  if (likes === null && insightMap.likes !== undefined) likes = insightMap.likes;
+  if (comments === null && insightMap.comments !== undefined) comments = insightMap.comments;
+
+  const views = parsedViews ?? impressions ?? reach;
+  const hasAny =
+    views !== null || likes !== null || comments !== null || saves !== null || shares !== null;
+
+  const note = !hasAny
+    ? 'Instagram Insights require a Business or Creator account with instagram_manage_insights permission.'
+    : views === null
+      ? 'Basic engagement loaded, but view/reach insights are unavailable for this Instagram account tier.'
+      : undefined;
+
+  return {
+    views,
+    impressions: impressions ?? views,
+    reach,
+    likes,
+    comments,
+    shares,
+    saves,
+    clicks: null,
+    outboundClicks: null,
+    engagementRate: computeEngagementRate(views, likes, comments, shares, saves, null),
+    platformPostId,
+    platformUrl: resolvedUrl,
+    fetchedAt: new Date().toISOString(),
+    source: !hasAny ? 'unavailable' : views !== null ? 'live' : 'partial',
+    ...(note ? { note } : {}),
+  };
+}
+
+async function fetchPinterestAnalytics(
+  session: Awaited<ReturnType<typeof composioClient.create>>,
+  platformPostId: string,
+  platformUrl: string | null,
+  publishedAt?: Date | string | null
+): Promise<PostAnalytics> {
+  const now = new Date();
+  const ninetyDaysAgo = new Date(now.getTime() - 89 * 24 * 60 * 60 * 1000);
+  const pubDate = publishedAt ? new Date(publishedAt) : null;
+  const validPub = pubDate && !isNaN(pubDate.getTime()) ? pubDate : null;
+  const startDateObj =
+    validPub && validPub.getTime() > ninetyDaysAgo.getTime() && validPub.getTime() <= now.getTime()
+      ? validPub
+      : ninetyDaysAgo;
+
+  const startDate = formatUtcDate(startDateObj);
+  const endDate = formatUtcDate(now);
+  let metrics: Record<string, number> = {};
+  let resolvedUrl = platformUrl || `https://www.pinterest.com/pin/${platformPostId}/`;
+
+  const analyticsAttempts: Array<Record<string, unknown>> = [
+    {
+      pin_id: platformPostId,
+      start_date: startDate,
+      end_date: endDate,
+      metric_types: 'IMPRESSION,PIN_CLICK,OUTBOUND_CLICK,SAVE',
+    },
+    {
+      pin_id: platformPostId,
+      start_date: startDate,
+      end_date: endDate,
+      metric_types: ['IMPRESSION', 'PIN_CLICK', 'OUTBOUND_CLICK', 'SAVE'],
+    },
+  ];
+
+  for (const args of analyticsAttempts) {
+    try {
+      const res = await session.execute('PINTEREST_GET_PIN_ANALYTICS', args);
+      if (!res?.error && res?.data) {
+        metrics = parsePinterestMetricsObject(res.data);
+        if (Object.keys(metrics).length > 0) break;
+      }
+    } catch {
+      // Fallback to next arg format or PINTEREST_GET_PIN
+    }
+  }
+
+  if (Object.keys(metrics).length === 0) {
+    try {
+      const pinRes = await session.execute('PINTEREST_GET_PIN', {
+        pin_id: platformPostId,
+        pin_metrics: true,
+      });
+      if (!pinRes?.error && pinRes?.data && typeof pinRes.data === 'object') {
+        const pinData = pinRes.data as Record<string, unknown>;
+        if (typeof pinData.url === 'string' && pinData.url) {
+          resolvedUrl = pinData.url;
+        }
+        metrics = parsePinterestMetricsObject(pinData);
+      }
+    } catch {
+      // Handled below as unavailable
+    }
+  }
+
+  const impressions = metrics.IMPRESSION ?? metrics.IMPRESSIONS ?? null;
+  const clicks = metrics.PIN_CLICK ?? metrics.PIN_CLICKS ?? metrics.CLICK ?? null;
+  const outboundClicks = metrics.OUTBOUND_CLICK ?? metrics.OUTBOUND_CLICKS ?? null;
+  const saves = metrics.SAVE ?? metrics.SAVES ?? null;
+  const likes = metrics.REACTION ?? metrics.REACTIONS ?? null;
+  const comments = metrics.COMMENT ?? metrics.COMMENTS ?? null;
+  const hasAny =
+    impressions !== null || clicks !== null || outboundClicks !== null || saves !== null;
+
+  return {
+    views: impressions,
+    impressions,
+    reach: null,
+    likes,
+    comments,
+    shares: null,
+    saves,
+    clicks,
+    outboundClicks,
+    engagementRate: computeEngagementRate(
+      impressions,
+      likes,
+      comments,
+      null,
+      saves,
+      clicks ?? outboundClicks
+    ),
+    platformPostId,
+    platformUrl: resolvedUrl,
+    fetchedAt: new Date().toISOString(),
+    source: hasAny ? 'live' : 'unavailable',
+    ...(!hasAny
+      ? {
+          note: 'Pinterest analytics are not available yet for this Pin. Newly published Pins can take up to 24 hours to report metrics.',
+        }
+      : {}),
+  };
+}
+
+async function fetchLinkedInAnalytics(
+  session: Awaited<ReturnType<typeof composioClient.create>>,
+  platformPostId: string,
+  platformUrl: string | null
+): Promise<PostAnalytics> {
+  let impressions: number | null = null;
+  let likes: number | null = null;
+  let comments: number | null = null;
+  let shares: number | null = null;
+  let clicks: number | null = null;
+  const resolvedUrl = platformUrl || `https://www.linkedin.com/feed/update/${platformPostId}/`;
+
+  try {
+    const statsRes = await session.execute('LINKEDIN_GET_SHARE_STATS', {
+      share: platformPostId,
+      ugcPost: platformPostId,
+    });
+    if (!statsRes?.error && statsRes?.data && typeof statsRes.data === 'object') {
+      const data = statsRes.data as Record<string, unknown>;
+      const elements = Array.isArray(data.elements) ? data.elements : [];
+      const firstEl =
+        elements.length > 0 && elements[0] && typeof elements[0] === 'object'
+          ? (elements[0] as Record<string, unknown>)
+          : null;
+      const statsObj =
+        (firstEl?.totalShareStatistics && typeof firstEl.totalShareStatistics === 'object'
+          ? (firstEl.totalShareStatistics as Record<string, unknown>)
+          : null) ??
+        (data.totalShareStatistics && typeof data.totalShareStatistics === 'object'
+          ? (data.totalShareStatistics as Record<string, unknown>)
+          : null) ??
+        data;
+
+      impressions = toOptionalNumber(statsObj.impressionCount ?? statsObj.impressions ?? statsObj.views);
+      clicks = toOptionalNumber(statsObj.clickCount ?? statsObj.clicks);
+      likes = toOptionalNumber(statsObj.likeCount ?? statsObj.likes);
+      comments = toOptionalNumber(statsObj.commentCount ?? statsObj.comments);
+      shares = toOptionalNumber(statsObj.shareCount ?? statsObj.shares);
+    }
+  } catch {
+    // Fallback to post content lookup
+  }
+
+  if (impressions === null && likes === null && comments === null) {
+    try {
+      const postRes = await session.execute('LINKEDIN_GET_POST_CONTENT', {
+        post_id: platformPostId,
+      });
+      if (!postRes?.error && postRes?.data && typeof postRes.data === 'object') {
+        const data = postRes.data as Record<string, unknown>;
+        const likesSummary =
+          data.likesSummary && typeof data.likesSummary === 'object'
+            ? (data.likesSummary as Record<string, unknown>)
+            : null;
+        const commentsSummary =
+          data.commentsSummary && typeof data.commentsSummary === 'object'
+            ? (data.commentsSummary as Record<string, unknown>)
+            : null;
+
+        likes = toOptionalNumber(likesSummary?.totalLikes ?? data.likeCount ?? data.likes);
+        comments = toOptionalNumber(
+          commentsSummary?.totalFirstLevelComments ?? data.commentCount ?? data.comments
+        );
+        impressions = toOptionalNumber(data.impressionCount ?? data.impressions ?? data.views);
+      }
+    } catch {
+      // Personal OAuth scopes commonly restrict post stats
+    }
+  }
+
+  const hasEngagement = likes !== null || comments !== null || shares !== null || clicks !== null;
+  const note =
+    impressions === null
+      ? 'LinkedIn personal profile OAuth (w_member_social) restricts post view/impression metrics via public API; LinkedIn Company Page or Member Analytics scopes are required for live view counts.'
+      : undefined;
+
+  return {
+    views: impressions,
+    impressions,
+    reach: null,
+    likes,
+    comments,
+    shares,
+    saves: null,
+    clicks,
+    outboundClicks: null,
+    engagementRate: computeEngagementRate(impressions, likes, comments, shares, null, clicks),
+    platformPostId,
+    platformUrl: resolvedUrl,
+    fetchedAt: new Date().toISOString(),
+    source: impressions !== null ? 'live' : hasEngagement ? 'partial' : 'unavailable',
+    ...(note ? { note } : {}),
+  };
+}
+
+/**
+ * Fetches live post analytics from a connected social platform via Composio.
+ * Never fabricates metrics; returns null values and an explanatory note when
+ * an account tier or OAuth scope restricts specific counters.
+ */
+export async function fetchPlatformPostAnalytics(
+  userId: string,
+  platform: SupportedPlatform,
+  platformPostId: string,
+  options?: { publishedAt?: Date | string | null; platformUrl?: string | null }
+): Promise<PostAnalytics> {
+  const cleanId = platformPostId.trim();
+  const platformUrl = options?.platformUrl ?? null;
+  if (!cleanId) {
+    return buildEmptyAnalytics('', platformUrl, 'No platform post ID available for analytics lookup.');
+  }
+
+  try {
+    const session = await composioClient.create(userId);
+    if (platform === 'INSTAGRAM') {
+      return await fetchInstagramAnalytics(session, cleanId, platformUrl);
+    }
+    if (platform === 'PINTEREST') {
+      return await fetchPinterestAnalytics(session, cleanId, platformUrl, options?.publishedAt);
+    }
+    if (platform === 'LINKEDIN') {
+      return await fetchLinkedInAnalytics(session, cleanId, platformUrl);
+    }
+    return buildEmptyAnalytics(cleanId, platformUrl, `Analytics not supported for platform: ${platform}`);
+  } catch (err) {
+    return buildEmptyAnalytics(cleanId, platformUrl, formatComposioError(err));
   }
 }
 
