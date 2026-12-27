@@ -1,13 +1,31 @@
 'use client';
 
-import { useState, useEffect, useCallback, Suspense, useRef } from 'react';
+import { useState, useEffect, useCallback, Suspense, useRef, useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import { useSearchParams, useRouter } from 'next/navigation';
+import { format } from 'date-fns';
 import { ChatInterface } from '@/components/chat/ChatInterface';
-import { NewsIdeationForm } from '@/components/chat/NewsIdeationForm';
-import { ManualPostStudio } from '@/components/chat/ManualPostStudio';
 import { Platform, IdeaContent } from '@/types';
 import { Sparkles, Radio, Layers, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+
+function TabLoadingSkeleton() {
+  return (
+    <div className="space-y-4 animate-pulse" aria-busy="true">
+      <div className="h-32 border-2 border-border bg-card" />
+      <div className="h-56 border-2 border-border bg-card" />
+    </div>
+  );
+}
+
+const NewsIdeationForm = dynamic(
+  () => import('@/components/chat/NewsIdeationForm').then((m) => m.NewsIdeationForm),
+  { loading: TabLoadingSkeleton }
+);
+const ManualPostStudio = dynamic(
+  () => import('@/components/chat/ManualPostStudio').then((m) => m.ManualPostStudio),
+  { loading: TabLoadingSkeleton }
+);
 
 export interface ChatSessionSummary {
   id: string;
@@ -28,17 +46,55 @@ function ChatPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const querySessionId = searchParams.get('sessionId');
+  const queryTab = searchParams.get('tab');
+  const queryTopic = searchParams.get('topic');
+  const queryNew = searchParams.get('new');
+  const queryDate = searchParams.get('date');
+  const queryPlatform = searchParams.get('platform');
   const prevQuerySessionIdRef = useRef<string | null>(querySessionId);
+
+  const initialPlatform = useMemo<Platform | null>(() => {
+    if (queryPlatform === 'INSTAGRAM' || queryPlatform === 'LINKEDIN' || queryPlatform === 'PINTEREST') {
+      return queryPlatform;
+    }
+    return null;
+  }, [queryPlatform]);
+
+  const initialPrompt = useMemo<string | null>(() => {
+    if (queryTopic?.trim()) return queryTopic.trim();
+    if (queryDate) {
+      const parsed = new Date(queryDate);
+      const formattedDate = Number.isNaN(parsed.getTime()) ? queryDate : format(parsed, 'MMMM d, yyyy');
+      const target = initialPlatform ? ` for ${initialPlatform.charAt(0) + initialPlatform.slice(1).toLowerCase()}` : '';
+      return `Generate post ideas${target} scheduled for ${formattedDate}`;
+    }
+    return null;
+  }, [queryTopic, queryDate, initialPlatform]);
 
   const pageContainerRef = useRef<HTMLDivElement>(null);
   const [sessions, setSessions] = useState<ChatSessionSummary[]>([]);
-  const [sessionId, setSessionId] = useState<string>(querySessionId || 'new');
+  const [sessionId, setSessionId] = useState<string>(queryNew === 'true' ? 'new' : querySessionId || 'new');
   const [platforms, setPlatforms] = useState<Platform[]>([]);
   const [connectedPlatforms, setConnectedPlatforms] = useState<Platform[]>([]);
   const [isLoadingPlatforms, setIsLoadingPlatforms] = useState(true);
-  const [dateRange, setDateRange] = useState<{ start: Date; end: Date } | undefined>(undefined);
-  const [activeTab, setActiveTab] = useState<'chat' | 'news-form' | 'manual'>('chat');
+  const [dateRange] = useState<{ start: Date; end: Date } | undefined>(undefined);
+  const [activeTab, setActiveTab] = useState<'chat' | 'news-form' | 'manual'>(
+    queryTab === 'manual' ? 'manual' : queryTab === 'news-form' ? 'news-form' : 'chat'
+  );
   const [injectedIdeas, setInjectedIdeas] = useState<IdeaContent[]>([]);
+
+  useEffect(() => {
+    if (queryTab === 'manual' || queryTab === 'news-form' || queryTab === 'chat') {
+      setActiveTab(queryTab);
+    }
+  }, [queryTab]);
+
+  useEffect(() => {
+    if (queryNew === 'true') {
+      setSessionId('new');
+      setActiveTab('chat');
+    }
+  }, [queryNew]);
 
   // Ensure outer page container scroll is reset to top when on chat tab
   useEffect(() => {
@@ -247,6 +303,8 @@ function ChatPageContent() {
             onIdeasGenerated={handleIdeasGenerated}
             onSessionUpdate={handleSessionUpdate}
             injectedIdeas={injectedIdeas}
+            initialPrompt={initialPrompt}
+            initialPlatform={initialPlatform}
           />
         )}
 

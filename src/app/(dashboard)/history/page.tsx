@@ -4,8 +4,9 @@ import { useState, useEffect, useCallback, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { HistoryView } from '@/components/history/HistoryView';
 import { ChatHistoryView } from '@/components/history/ChatHistoryView';
-import { PaginationMetadata } from '@/components/ui/pagination-bar';
+import { PaginationBar, PaginationMetadata } from '@/components/ui/pagination-bar';
 import { PageHeader } from '@/components/layout/PageHeader';
+import { useToast } from '@/hooks/use-toast';
 import { Platform, PostWithRelations } from '@/types';
 import { ChatSessionSummary } from '@/app/(dashboard)/chat/page';
 import { MessageSquare, FileText, Loader2 } from 'lucide-react';
@@ -25,6 +26,7 @@ const DEFAULT_PAGINATION: PaginationMetadata = {
 function HistoryPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { toast } = useToast();
   const rawTab = searchParams.get('tab');
   const activeTab: HistoryTab = rawTab === 'chats' ? 'chats' : 'posts';
 
@@ -119,12 +121,12 @@ function HistoryPageContent() {
   }, [chatsPage, chatsLimit, debouncedChatsSearch]);
 
   useEffect(() => {
-    fetchPostHistory();
-  }, [fetchPostHistory]);
-
-  useEffect(() => {
-    fetchChatHistory();
-  }, [fetchChatHistory]);
+    if (activeTab === 'posts') {
+      fetchPostHistory();
+    } else {
+      fetchChatHistory();
+    }
+  }, [activeTab, fetchPostHistory, fetchChatHistory]);
 
   const handleTabChange = (tab: HistoryTab) => {
     router.replace(`/history?tab=${tab}`);
@@ -134,8 +136,32 @@ function HistoryPageContent() {
     // Handled inside HistoryView preview modal
   };
 
-  const handleRetryPublish = async (_postId: string) => {
-    // Retry publishing not yet implemented here
+  const handleRetryPublish = async (postId: string) => {
+    try {
+      const res = await fetch('/api/drafts', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ postId, action: 'publish' }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
+        toast({ title: 'Published', description: 'Post retry succeeded.' });
+        fetchPostHistory();
+      } else {
+        toast({
+          title: 'Retry failed',
+          description: data?.error || 'Could not republish this post.',
+          variant: 'destructive',
+        });
+      }
+    } catch (error) {
+      console.error('Retry publish failed:', error);
+      toast({
+        title: 'Retry error',
+        description: 'Network error while retrying publish.',
+        variant: 'destructive',
+      });
+    }
   };
 
   return (

@@ -252,7 +252,7 @@ export function ReelActionControls({
           className={cn(
             'px-3 py-2 border text-xs font-mono flex items-center justify-between gap-2',
             reelStatus === 'failed'
-              ? 'border-red-500 bg-red-500/10 text-red-500'
+              ? 'border-destructive bg-destructive/10 text-destructive'
               : hasQaWarning
                 ? 'border-amber-500 bg-amber-500/10 text-amber-700 dark:text-amber-300'
                 : reelStatus === 'ready'
@@ -278,7 +278,7 @@ export function ReelActionControls({
             'px-3 py-2 border text-[11px] font-mono space-y-1',
             reel.qaReport.passed
               ? 'border-emerald-500/40 bg-emerald-500/5 text-emerald-700 dark:text-emerald-300'
-              : 'border-red-500 bg-red-500/10 text-red-600 dark:text-red-400'
+              : 'border-destructive bg-destructive/10 text-destructive'
           )}
         >
           <div className="flex items-center justify-between gap-2 font-bold">

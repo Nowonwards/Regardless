@@ -20,6 +20,7 @@ import {
   PointerSensor,
   useSensor,
   useSensors,
+  useDroppable,
   DragOverlay,
   KeyboardSensor,
   DndContext,
@@ -178,6 +179,7 @@ interface KanbanColumnProps {
 
 function KanbanColumnComponent({ column, onPostClick, onCreatePost }: KanbanColumnProps) {
   const statusConfig = STATUS_CONFIG[column.id as PostStatus];
+  const { setNodeRef, isOver } = useDroppable({ id: column.id });
 
   return (
     <div className="flex flex-col min-w-[280px] max-w-[280px] rounded-none border border-border bg-card overflow-hidden">
@@ -206,7 +208,13 @@ function KanbanColumnComponent({ column, onPostClick, onCreatePost }: KanbanColu
       </div>
 
       {/* Cards Container */}
-      <div className="p-2 flex-1 overflow-y-auto bg-background/50">
+      <div
+        ref={setNodeRef}
+        className={cn(
+          'p-2 flex-1 overflow-y-auto bg-background/50 transition-colors',
+          isOver && 'bg-primary/10 ring-2 ring-inset ring-primary'
+        )}
+      >
         <SortableContext
           items={column.posts.map((p) => p.id)}
           strategy={verticalListSortingStrategy}

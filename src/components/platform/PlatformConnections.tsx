@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Separator } from '@/components/ui/separator';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Platform, ConnectionStatus, PlatformConnection } from '@/types';
 import { cn } from '@/lib/utils';
 
@@ -68,6 +69,8 @@ export function PlatformConnections({
 }: PlatformConnectionsProps) {
   const [connecting, setConnecting] = useState<Platform | null>(null);
   const [refreshing, setRefreshing] = useState<Platform | null>(null);
+  const [pendingDisconnect, setPendingDisconnect] = useState<Platform | null>(null);
+  const [isDisconnecting, setIsDisconnecting] = useState(false);
 
   const safeConnections = Array.isArray(connections) ? connections.filter(Boolean) : [];
 
@@ -83,12 +86,20 @@ export function PlatformConnections({
     }
   };
 
-  const handleDisconnect = async (platform: Platform) => {
-    if (!confirm(`Disconnect ${platform}? This will remove your account connection.`)) return;
+  const handleDisconnect = (platform: Platform) => {
+    setPendingDisconnect(platform);
+  };
+
+  const confirmDisconnect = async () => {
+    if (!pendingDisconnect) return;
+    setIsDisconnecting(true);
     try {
-      await onDisconnect(platform);
+      await onDisconnect(pendingDisconnect);
     } catch (error) {
       console.error('Disconnect failed:', error);
+    } finally {
+      setIsDisconnecting(false);
+      setPendingDisconnect(null);
     }
   };
 
@@ -287,6 +298,19 @@ export function PlatformConnections({
           <p>• Each platform connection is isolated per user account</p>
         </CardContent>
       </Card>
+
+      <ConfirmDialog
+        open={Boolean(pendingDisconnect)}
+        onOpenChange={(open) => {
+          if (!open && !isDisconnecting) setPendingDisconnect(null);
+        }}
+        title={pendingDisconnect ? `Disconnect ${PLATFORM_CONFIG[pendingDisconnect].name}?` : 'Disconnect platform?'}
+        description="This will remove your connected account. You can reconnect at any time via Composio OAuth."
+        confirmLabel="Disconnect"
+        variant="destructive"
+        isLoading={isDisconnecting}
+        onConfirm={confirmDisconnect}
+      />
     </div>
   );
 }

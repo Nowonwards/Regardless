@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Plus } from 'lucide-react';
 import { IdeasSelector } from '@/components/chat/IdeasSelector';
@@ -14,6 +15,7 @@ export default function IdeasPage() {
   const [selectedIdeas, setSelectedIdeas] = useState<string[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  const [pendingBatchObjects, setPendingBatchObjects] = useState<IdeaContent[] | null>(null);
 
   useEffect(() => {
     fetchIdeas();
@@ -60,20 +62,7 @@ export default function IdeasPage() {
     setSelectedIdeas(ids);
   };
 
-  const handleGenerateDrafts = async () => {
-    if (selectedIdeas.length === 0) return;
-
-    const selectedObjects = ideas.filter(
-      (i) => selectedIdeas.includes(i.id) || selectedIdeas.includes(i.title)
-    );
-
-    if (selectedObjects.length > 3) {
-      const confirmed = window.confirm(
-        `You selected ${selectedObjects.length} ideas. Generating slides and reels makes paid API calls per asset—continue?`
-      );
-      if (!confirmed) return;
-    }
-
+  const executeGenerateDrafts = async (selectedObjects: IdeaContent[]) => {
     setIsGenerating(true);
     try {
       const res = await fetch('/api/drafts', {
@@ -101,6 +90,21 @@ export default function IdeasPage() {
     } finally {
       setIsGenerating(false);
     }
+  };
+
+  const handleGenerateDrafts = async () => {
+    if (selectedIdeas.length === 0) return;
+
+    const selectedObjects = ideas.filter(
+      (i) => selectedIdeas.includes(i.id) || selectedIdeas.includes(i.title)
+    );
+
+    if (selectedObjects.length > 3) {
+      setPendingBatchObjects(selectedObjects);
+      return;
+    }
+
+    await executeGenerateDrafts(selectedObjects);
   };
 
   return (
@@ -136,6 +140,24 @@ export default function IdeasPage() {
           isGenerating={isGenerating}
         />
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingBatchObjects)}
+        onOpenChange={(open) => {
+          if (!open) setPendingBatchObjects(null);
+        }}
+        title="Generate large draft batch?"
+        description={`You selected ${pendingBatchObjects?.length || 0} ideas. Generating slides and reels makes paid API calls per asset. Continue?`}
+        confirmLabel="Generate drafts"
+        isLoading={isGenerating}
+        onConfirm={async () => {
+          const batch = pendingBatchObjects;
+          setPendingBatchObjects(null);
+          if (batch) {
+            await executeGenerateDrafts(batch);
+          }
+        }}
+      />
     </div>
   );
 }

@@ -3,11 +3,13 @@
 import { useState, useEffect } from 'react';
 import { KanbanBoard } from '@/components/kanban/KanbanBoard';
 import { PageHeader } from '@/components/layout/PageHeader';
+import { useToast } from '@/hooks/use-toast';
 import { PostWithRelations, PostStatus } from '@/types';
 import { useRouter } from 'next/navigation';
 
 export default function KanbanPage() {
   const router = useRouter();
+  const { toast } = useToast();
   const [posts, setPosts] = useState<PostWithRelations[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
@@ -27,6 +29,11 @@ export default function KanbanPage() {
       }
     } catch (error) {
       console.error('Failed to fetch kanban posts:', error);
+      toast({
+        title: 'Failed to load Kanban board',
+        description: 'Please refresh the page to try again.',
+        variant: 'destructive',
+      });
     } finally {
       setIsLoading(false);
     }
@@ -37,24 +44,43 @@ export default function KanbanPage() {
   };
 
   const handleMovePost = async (postId: string, newStatus: PostStatus) => {
+    const previousPosts = posts;
+    const target = posts.find((p) => p.id === postId);
+    if (!target || target.status === newStatus) return;
+
+    // Optimistic update so dragged cards stay in their target column immediately
+    setPosts((prev) =>
+      prev.map((p) => (p.id === postId ? { ...p, status: newStatus } : p))
+    );
+
     try {
       const res = await fetch('/api/kanban', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ postId, newStatus }),
       });
-      if (res.ok) {
-        const data = await res.json();
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData?.error || 'Could not update post status');
+      }
+      const data = await res.json();
+      if (data.post) {
         setPosts((prev) =>
           prev.map((p) => (p.id === postId ? data.post : p))
         );
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error('Failed to move post:', error);
+      setPosts(previousPosts);
+      toast({
+        title: 'Move failed',
+        description: error?.message || 'Reverted card to its previous column.',
+        variant: 'destructive',
+      });
     }
   };
 
-  const handleCreatePost = (status: PostStatus) => {
+  const handleCreatePost = (_status: PostStatus) => {
     router.push('/chat');
   };
 
