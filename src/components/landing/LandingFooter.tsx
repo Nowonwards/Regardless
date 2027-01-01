@@ -6,57 +6,70 @@ interface LandingFooterProps {
   loginHref?: string;
 }
 
+const FOOTER_LINKS = [
+  { href: '#ideate', label: 'Ideate' },
+  { href: '#slides', label: 'Slide Engine' },
+  { href: '#features', label: 'Capabilities' },
+  { href: '#pipeline', label: 'Pipeline' },
+];
+
+/**
+ * Signal-vermilion final conversion band sitting directly above the footer.
+ */
+function ConversionBand({ loginHref }: { loginHref: string }) {
+  return (
+    <section className="w-full border-b-2 border-border bg-primary py-16 text-[#0B0B0C] md:py-20">
+      <div className="mx-auto flex max-w-[1280px] flex-col items-start justify-between gap-8 px-5 md:flex-row md:items-center md:px-8 lg:px-12">
+        <div className="max-w-[620px]">
+          <h2 className="font-sans text-3xl font-black leading-[0.98] tracking-[-0.03em] text-[#0B0B0C] sm:text-4xl md:text-5xl">
+            Stop staring at a blank caption box.
+          </h2>
+          <p className="mt-4 font-sans text-base leading-relaxed text-[#0B0B0C]/90 md:text-lg">
+            Pull angles from live tech news, review your code-rendered deck, and queue a full week
+            in minutes.
+          </p>
+        </div>
+        <Link
+          href={loginHref}
+          className="inline-flex min-h-[52px] w-full shrink-0 items-center justify-center whitespace-nowrap border-2 border-[#0B0B0C] bg-[#0B0B0C] px-8 font-mono text-sm font-bold uppercase tracking-[0.05em] text-[#F4F1EA] shadow-[5px_5px_0_0_#F4F1EA] transition-all hover:translate-x-[2px] hover:translate-y-[2px] hover:shadow-[3px_3px_0_0_#F4F1EA] active:translate-x-[5px] active:translate-y-[5px] active:shadow-none md:w-auto"
+        >
+          Open Studio
+        </Link>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * Signal-vermilion final conversion band paired with a minimal architectural footer.
+ */
 export function LandingFooter({ loginHref = '/sign-in' }: LandingFooterProps) {
   return (
     <>
-      {/* Final CTA Band */}
-      <section className="w-full bg-rg-yellow border-b-2 border-ink py-16 md:py-24">
-        <div className="max-w-[1280px] mx-auto px-5 md:px-8 lg:px-12 text-center md:text-left flex flex-col md:flex-row items-center justify-between gap-8">
-          <div className="max-w-[620px]">
-            <h2 className="font-sans font-black text-[38px] md:text-[52px] lg:text-[60px] leading-[0.96] tracking-[-0.03em] text-ink select-none">
-              Stop staring at a blank caption box.
-            </h2>
-            <p className="font-sans text-ink/90 text-lg md:text-xl leading-relaxed mt-4">
-              Open Regardless, ask for ideas from live tech news, and have a reviewed carousel deck
-              ready to publish in minutes.
-            </p>
-          </div>
-
-          <div className="shrink-0 w-full md:w-auto">
-            <Link
-              href={loginHref}
-              className="inline-flex items-center justify-center w-full md:w-auto bg-ink text-paper border-2 border-ink font-mono text-sm md:text-base uppercase font-bold tracking-[0.05em] px-8 min-h-[52px] shadow-hard-6 hover:translate-x-[2px] hover:translate-y-[2px] hover:shadow-[4px_4px_0_#111111] active:translate-x-[6px] active:translate-y-[6px] active:shadow-none transition-all rounded-none"
-            >
-              Open Regardless
-            </Link>
-          </div>
-        </div>
-      </section>
-
-      {/* Main Footer */}
-      <footer className="w-full bg-paper py-8 md:py-12 select-none">
-        <div className="max-w-[1280px] mx-auto px-5 md:px-8 lg:px-12 flex flex-col md:flex-row items-center justify-between gap-6">
+      <ConversionBand loginHref={loginHref} />
+      <footer className="w-full bg-background py-10">
+        <div className="mx-auto flex max-w-[1280px] flex-col items-center justify-between gap-6 px-5 md:flex-row md:px-8 lg:px-12">
           <LandingLogo href="#top" />
-
-          <div className="flex items-center gap-6 md:gap-8 font-mono text-xs uppercase tracking-wider text-ink/80">
+          <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 font-mono text-xs font-bold uppercase tracking-[0.04em] text-muted-foreground">
+            {FOOTER_LINKS.map((link) => (
+              <Link
+                key={link.href}
+                href={link.href}
+                className="inline-flex min-h-[36px] items-center whitespace-nowrap transition-colors hover:text-foreground"
+              >
+                {link.label}
+              </Link>
+            ))}
             <Link
               href="https://github.com/Nowonwards/Regardless"
               target="_blank"
               rel="noopener noreferrer"
-              className="hover:text-rg-orange transition-colors min-h-[44px] inline-flex items-center"
+              className="inline-flex min-h-[36px] items-center whitespace-nowrap transition-colors hover:text-foreground"
             >
               GitHub
             </Link>
-            <span className="text-ink/40">/</span>
-            <Link
-              href={loginHref}
-              className="hover:text-rg-orange transition-colors min-h-[44px] inline-flex items-center"
-            >
-              Studio
-            </Link>
-            <span className="text-ink/40">/</span>
-            <span className="text-ink/60 min-h-[44px] inline-flex items-center">
-              © 2026 Regardless
+            <span className="inline-flex min-h-[36px] items-center text-muted-foreground/80">
+              © 2027 Regardless
             </span>
           </div>
         </div>

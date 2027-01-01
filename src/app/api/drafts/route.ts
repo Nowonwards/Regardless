@@ -4,7 +4,13 @@ import { prisma } from '@/lib/prisma';
 import { createDraftGenerationPrompt, createRevisionPrompt } from '@/lib/agents/prompts';
 import { getResolvedAiCredentials } from '@/lib/ai-config';
 import { generateTextWithRouting } from '@/lib/ai-text';
-import { parseCreativeDirection, getPlatformSlideAspectRatio } from '@/lib/creative-direction';
+import {
+  extractStyleOverridesFromPrompt,
+  getPlatformSlideAspectRatio,
+  parseCreativeDirection,
+  SLIDE_LAYOUTS,
+  SlideLayoutArchetype,
+} from '@/lib/creative-direction';
 import { buildSlideOgImageUrl, renderSlideImageBuffer } from '@/lib/og/slide-generator';
 import { saveAssetFile } from '@/lib/storage/local-storage';
 import { inferBrandAndMoodDirection } from '@/lib/brand-dna';
@@ -19,7 +25,11 @@ import {
   generateSlideAssetsStage,
   startBackgroundReelRenderStage,
 } from '@/lib/drafts/pipeline';
-import { critiquePostDraft, reviseDraftFromCritique } from '@/lib/agents/critic';
+import {
+  critiquePostDraft,
+  parseJsonLenient,
+  reviseDraftFromCritique,
+} from '@/lib/agents/critic';
 import {
   appendAffiliateDisclosure,
   validateAffiliateDestinationUrl,
@@ -38,19 +48,37 @@ async function rerenderChangedSlides(params: {
   previousSlides: PostContent['slides'];
   nextSlides: PostContent['slides'];
   content: PostContent;
+  previousDirection?: PostContent['creativeDirection'];
+  forceAll?: boolean;
   postTitle: string;
   platform: Platform;
   userId: string;
   postId: string;
 }): Promise<{ slides: PostContent['slides']; changedSlideNumbers: number[] }> {
-  const { previousSlides, nextSlides, content, postTitle, platform, userId, postId } = params;
+  const {
+    previousSlides,
+    nextSlides,
+    content,
+    previousDirection,
+    forceAll = false,
+    postTitle,
+    platform,
+    userId,
+    postId,
+  } = params;
   if (content.format === 'text' || !Array.isArray(nextSlides) || nextSlides.length === 0) {
     return { slides: nextSlides, changedSlideNumbers: [] };
   }
 
   const changedSlideNumbers: number[] = [];
   const hasCloudStorage = await hasConnectedCloudStorage(userId);
-  const direction = parseCreativeDirection(content.creativeDirection);
+  const prevDirection = previousDirection ? parseCreativeDirection(previousDirection) : null;
+  const nextDirection = parseCreativeDirection(content.creativeDirection);
+  const directionChanged = Boolean(
+    prevDirection && JSON.stringify(prevDirection) !== JSON.stringify(nextDirection)
+  );
+  const countChanged = previousSlides.length !== nextSlides.length;
+  const shouldRerenderAll = Boolean(forceAll || directionChanged || countChanged);
   const aspectRatio = getPlatformSlideAspectRatio(platform, content.format);
   const updatedSlides = [...nextSlides];
 
@@ -62,8 +90,16 @@ async function rerenderChangedSlides(params: {
     const prevBody = (prev?.body || prev?.text || '').trim();
     const nextBody = (next?.body || next?.text || '').trim();
     const copyChanged = !prev || prevHeadline !== nextHeadline || prevBody !== nextBody;
+    const visualMetaChanged =
+      !prev ||
+      (prev.layout || '') !== (next.layout || '') ||
+      (prev.kicker || '') !== (next.kicker || '') ||
+      (prev.metricValue || '') !== (next.metricValue || '') ||
+      (prev.metricLabel || '') !== (next.metricLabel || '') ||
+      JSON.stringify(prev.bentoItems || []) !== JSON.stringify(next.bentoItems || []);
+    const missingImage = !next.imageUrl;
 
-    if (!copyChanged) continue;
+    if (!shouldRerenderAll && !copyChanged && !visualMetaChanged && !missingImage) continue;
     changedSlideNumbers.push(idx + 1);
 
     const headline = nextHeadline || (idx === 0 ? postTitle : `Takeaway ${idx + 1}`);
@@ -77,8 +113,8 @@ async function rerenderChangedSlides(params: {
           take,
           slideNumber: idx + 1,
           totalSlides: updatedSlides.length,
-          handle: direction.handle || '@regardless.ai',
-          direction,
+          handle: nextDirection.handle || '@regardless.ai',
+          direction: nextDirection,
           aspectRatio,
           layout: next.layout,
           kicker: next.kicker,
@@ -114,8 +150,8 @@ async function rerenderChangedSlides(params: {
           take,
           slideNumber: idx + 1,
           totalSlides: updatedSlides.length,
-          handle: direction.handle || '@regardless.ai',
-          direction,
+          handle: nextDirection.handle || '@regardless.ai',
+          direction: nextDirection,
           aspectRatio,
           layout: next.layout,
           kicker: next.kicker,
@@ -690,23 +726,118 @@ export async function PATCH(request: NextRequest) {
 
       const aiCreds = await getResolvedAiCredentials(userId);
       const currentContent = (post.content || {}) as unknown as PostContent;
-      const prompt = createRevisionPrompt(post.content as unknown as Record<string, unknown>, feedback, post.platform);
+      const previousSlides = Array.isArray(currentContent.slides) ? currentContent.slides : [];
+      const prompt = createRevisionPrompt(
+        currentContent as unknown as Record<string, unknown>,
+        feedback,
+        post.platform
+      );
       const response = await generateTextWithRouting(prompt, aiCreds, {
         userId,
         purpose: 'draft',
         temperature: 0.7,
+        responseMimeType: 'application/json',
       });
-      const jsonMatch = response.match(/\{[\s\S]*\}/);
-      const rawRevised = JSON.parse(jsonMatch ? jsonMatch[0] : response) as PostContent;
+      const rawRevised = parseJsonLenient(response) as Partial<PostContent> | null;
+      if (!rawRevised) {
+        return NextResponse.json(
+          { error: 'Revision model returned invalid JSON. Please try again.' },
+          { status: 500 }
+        );
+      }
+
+      const feedbackStyleOverride = extractStyleOverridesFromPrompt(feedback);
+      const prevDir = currentContent.creativeDirection;
+      const nextRawDir =
+        rawRevised.creativeDirection && typeof rawRevised.creativeDirection === 'object'
+          ? rawRevised.creativeDirection
+          : undefined;
+      const mergedDir: Partial<NonNullable<PostContent['creativeDirection']>> = {
+        ...(prevDir || {}),
+        ...(nextRawDir || {}),
+        palette: {
+          ...(prevDir?.palette || {}),
+          ...(nextRawDir?.palette || {}),
+        } as NonNullable<PostContent['creativeDirection']>['palette'],
+        typography: {
+          ...(prevDir?.typography || {}),
+          ...(nextRawDir?.typography || {}),
+        } as NonNullable<PostContent['creativeDirection']>['typography'],
+      };
+      const resolvedDirection = parseCreativeDirection(
+        mergedDir,
+        feedbackStyleOverride || mergedDir.userOverrides
+      );
+
+      const feedbackMentionsStyling =
+        Boolean(feedbackStyleOverride) ||
+        /\b(style|styling|theme|color|palette|font|layout|consistent|match|visual|design|look)\b/i.test(
+          feedback
+        );
+
+      const resolvedFormat = rawRevised.format || currentContent.format;
+      const validLayouts = new Set<SlideLayoutArchetype>(SLIDE_LAYOUTS);
+      const mergedSlides: PostContent['slides'] =
+        resolvedFormat === 'text'
+          ? []
+          : Array.isArray(rawRevised.slides) && rawRevised.slides.length > 0
+            ? rawRevised.slides.map((s, idx) => {
+                const prev =
+                  previousSlides.find((p) => s?.id && p.id === s.id) ?? previousSlides[idx];
+                const candidateLayout = s?.layout;
+                const resolvedLayout =
+                  candidateLayout && validLayouts.has(candidateLayout)
+                    ? candidateLayout
+                    : prev?.layout;
+                const rawBento = Array.isArray(s?.bentoItems) ? s.bentoItems : undefined;
+                const bentoItems =
+                  rawBento && rawBento.length > 0 ? rawBento : prev?.bentoItems;
+                return {
+                  ...(prev || {}),
+                  ...s,
+                  id: s?.id || prev?.id || `slide-${idx + 1}`,
+                  type: s?.type || prev?.type || 'mixed',
+                  order: idx + 1,
+                  imageUrl: prev?.imageUrl || s?.imageUrl,
+                  ...(s?.imagePrompt || prev?.imagePrompt
+                    ? { imagePrompt: s?.imagePrompt || prev?.imagePrompt }
+                    : {}),
+                  ...(resolvedLayout ? { layout: resolvedLayout } : {}),
+                  ...(s?.kicker || prev?.kicker
+                    ? { kicker: s?.kicker || prev?.kicker }
+                    : {}),
+                  ...(s?.metricValue || prev?.metricValue
+                    ? { metricValue: s?.metricValue || prev?.metricValue }
+                    : {}),
+                  ...(s?.metricLabel || prev?.metricLabel
+                    ? { metricLabel: s?.metricLabel || prev?.metricLabel }
+                    : {}),
+                  ...(bentoItems ? { bentoItems } : {}),
+                };
+              })
+            : previousSlides;
+
+      const mergedDraft: PostContent = {
+        ...currentContent,
+        format: resolvedFormat,
+        caption: typeof rawRevised.caption === 'string' ? rawRevised.caption : currentContent.caption,
+        hashtags: Array.isArray(rawRevised.hashtags)
+          ? rawRevised.hashtags
+          : currentContent.hashtags,
+        altTexts: Array.isArray(rawRevised.altTexts)
+          ? rawRevised.altTexts
+          : currentContent.altTexts,
+        reel: rawRevised.reel ?? currentContent.reel,
+        creativeDirection: resolvedDirection,
+        slides: mergedSlides,
+      };
 
       const { slides: syncedSlides, changedSlideNumbers } = await rerenderChangedSlides({
-        previousSlides: Array.isArray(currentContent.slides) ? currentContent.slides : [],
-        nextSlides: Array.isArray(rawRevised.slides) ? rawRevised.slides : [],
-        content: {
-          ...currentContent,
-          ...rawRevised,
-          format: rawRevised.format || currentContent.format,
-        },
+        previousSlides,
+        nextSlides: mergedSlides,
+        content: mergedDraft,
+        previousDirection: currentContent.creativeDirection,
+        forceAll: feedbackMentionsStyling,
         postTitle: post.title,
         platform: post.platform as Platform,
         userId,
@@ -723,7 +854,7 @@ export async function PATCH(request: NextRequest) {
       });
 
       const revisedContent: PostContent = {
-        ...rawRevised,
+        ...mergedDraft,
         slides: syncedSlides,
         assetStatus: {
           ...(currentContent.assetStatus || {}),
@@ -746,10 +877,13 @@ export async function PATCH(request: NextRequest) {
             },
           },
         },
-        include: { versions: true },
+        include: { versions: { orderBy: { version: 'desc' } }, idea: true },
       });
 
-      return NextResponse.json({ post: updatedPost, content: revisedContent });
+      return NextResponse.json({
+        post: { ...updatedPost, ideaTitle: updatedPost.idea?.title || updatedPost.title },
+        content: revisedContent,
+      });
     }
 
     if (action === 'approve') {
@@ -1134,6 +1268,7 @@ Slides Context: ${JSON.stringify(currentContent.slides?.map((s) => ({ headline: 
         previousSlides,
         nextSlides: Array.isArray(revisedContent.slides) ? revisedContent.slides : [],
         content: revisedContent,
+        previousDirection: currentContent.creativeDirection,
         postTitle: post.title,
         platform: post.platform as Platform,
         userId,

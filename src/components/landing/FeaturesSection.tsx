@@ -1,105 +1,153 @@
 import React from 'react';
-import { Calendar, Shield, Sliders, Layers, Sparkles, Share2 } from 'lucide-react';
+import Image from 'next/image';
+import { Calendar, Clapperboard, Share2, Shield, Terminal } from 'lucide-react';
 
-interface BentoCardProps {
-  tag: string;
-  title: string;
-  description: string;
-  icon: React.ReactNode;
-  bg?: string;
-  colSpan?: string;
+/**
+ * Wide editorial feature cell showcasing the human approval gate with studio photography.
+ */
+function HumanGateCard() {
+  return (
+    <article className="flex flex-col overflow-hidden border-2 border-border bg-card shadow-hard-6 sm:flex-row md:col-span-6 lg:col-span-7">
+      <div className="relative h-56 w-full shrink-0 border-b-2 border-border bg-[#151517] sm:h-auto sm:w-[46%] sm:border-b-0 sm:border-r-2">
+        <Image
+          src="/landing/studio-editorial-desk.jpg"
+          alt="Editorial layout contact sheets, drafting rulers, and a vermilion registration block on a dark studio table"
+          width={640}
+          height={480}
+          className="h-full w-full object-cover"
+        />
+      </div>
+      <div className="flex flex-1 flex-col justify-between p-6">
+        <div>
+          <div className="mb-4 flex items-center justify-between">
+            <span className="border border-border bg-muted px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-[0.05em] text-foreground">
+              Human Gate
+            </span>
+            <Shield className="h-5 w-5 text-foreground" strokeWidth={2} aria-hidden="true" />
+          </div>
+          <h3 className="font-sans text-xl font-black leading-tight tracking-[-0.02em] text-foreground md:text-2xl">
+            Human review before anything hits public feeds.
+          </h3>
+          <p className="mt-3 font-sans text-sm leading-relaxed text-muted-foreground md:text-base">
+            Every draft stays locked until you sign off. Request natural-language revisions, adjust
+            copy inline, or reorder slides with immediate live previews.
+          </p>
+        </div>
+      </div>
+    </article>
+  );
 }
 
-function BentoCard({
-  tag,
-  title,
-  description,
-  icon,
-  bg = 'bg-white',
-  colSpan = 'col-span-1',
-}: BentoCardProps) {
+/**
+ * High-contrast highlight card introducing the Regardless MCP server and sample tool calls.
+ */
+function McpServerCard() {
   return (
-    <article
-      className={`${bg} ${colSpan} border-2 border-ink p-6 md:p-8 shadow-hard-6 flex flex-col justify-between select-none`}
-    >
+    <article className="flex flex-col justify-between border-2 border-border bg-highlight p-6 text-[#0B0B0C] shadow-hard-6 md:col-span-6 lg:col-span-5">
       <div>
-        <div className="flex items-center justify-between mb-4">
-          <span className="font-mono text-[11px] font-bold uppercase tracking-[0.05em] px-2.5 py-0.5 bg-paper border border-ink text-ink">
-            {tag}
+        <div className="mb-4 flex items-center justify-between">
+          <span className="border border-[#0B0B0C] bg-[#0B0B0C] px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-[0.05em] text-[#FFE600]">
+            Agent Ready
           </span>
-          <div className="text-ink" aria-hidden="true">
-            {icon}
-          </div>
+          <Terminal className="h-5 w-5 text-[#0B0B0C]" strokeWidth={2} aria-hidden="true" />
         </div>
-        <h3 className="font-sans font-black text-xl md:text-2xl text-ink leading-tight tracking-[-0.02em]">
-          {title}
+        <h3 className="font-sans text-xl font-black leading-tight tracking-[-0.02em] text-[#0B0B0C] md:text-2xl">
+          Regardless MCP Server
         </h3>
-        <p className="font-sans text-sm md:text-base text-ink/80 leading-relaxed mt-3">
-          {description}
+        <p className="mt-3 font-sans text-sm leading-relaxed text-[#0B0B0C]/85 md:text-base">
+          Control drafts, approve posts, manage Pinterest boards, and query analytics from Claude,
+          Cursor, or CLI agents.
+        </p>
+      </div>
+      <div className="mt-6 space-y-2 border-2 border-[#0B0B0C] bg-[#0B0B0C] p-3.5 font-mono text-xs text-[#F4F1EA]">
+        <p className="flex items-center justify-between gap-2">
+          <span className="text-[#FFE600]">mcp.approve_post</span>
+          <span className="text-[#A9A9AE]">post_id</span>
+        </p>
+        <p className="flex items-center justify-between gap-2 border-t border-[#333338] pt-2">
+          <span className="text-[#FF4B1F]">mcp.schedule_post</span>
+          <span className="text-[#A9A9AE]">slot_iso</span>
         </p>
       </div>
     </article>
   );
 }
 
+interface SecondaryFeatureCardProps {
+  icon: React.ReactNode;
+  title: string;
+  description: string;
+  surfaceClass: string;
+  bodyClass: string;
+}
+
+/**
+ * Compact capability cell used in the lower three-column row of the bento grid.
+ */
+function SecondaryFeatureCard({
+  icon,
+  title,
+  description,
+  surfaceClass,
+  bodyClass,
+}: SecondaryFeatureCardProps) {
+  return (
+    <article
+      className={`flex flex-col justify-between border-2 border-border p-6 shadow-hard-6 md:col-span-2 lg:col-span-4 ${surfaceClass}`}
+    >
+      <div>
+        {icon}
+        <h3 className="font-sans text-lg font-black leading-tight tracking-[-0.02em] md:text-xl">
+          {title}
+        </h3>
+        <p className={`mt-2.5 font-sans text-sm leading-relaxed ${bodyClass}`}>{description}</p>
+      </div>
+    </article>
+  );
+}
+
+/**
+ * Five-cell asymmetric 12-column capability grid with distinct surface and media treatments.
+ */
 export function FeaturesSection() {
   return (
     <section
       id="features"
-      className="w-full bg-paper border-b-2 border-ink py-14 md:py-20 lg:py-[104px]"
+      className="w-full border-b-2 border-border bg-background py-16 md:py-20 lg:py-24"
     >
-      <div className="max-w-[1280px] mx-auto px-5 md:px-8 lg:px-12">
-        <div className="max-w-[720px] mb-12">
-          <span className="font-mono text-xs md:text-sm font-bold text-rg-blue uppercase tracking-[0.05em] mb-4 block">
-            03 / Features
-          </span>
-          <h2 className="font-sans font-black text-[38px] md:text-[56px] lg:text-[64px] leading-[0.96] tracking-[-0.03em] text-ink select-none">
+      <div className="mx-auto max-w-[1280px] px-5 md:px-8 lg:px-12">
+        <div className="mb-10 max-w-[660px] md:mb-12">
+          <h2 className="font-sans text-3xl font-black leading-[0.98] tracking-[-0.03em] text-foreground sm:text-4xl md:text-5xl">
             Everything between the idea and the post.
           </h2>
-          <p className="font-sans text-ink/80 text-base md:text-lg lg:text-xl leading-relaxed mt-6">
-            One unified workstation for ideation, slide rendering, quality review, and multi-network
-            dispatch so nothing gets lost across tabs.
+          <p className="mt-4 font-sans text-base leading-relaxed text-muted-foreground md:text-lg">
+            One studio for live research, visual rendering, editorial approval, MCP agents, and
+            multi-network publishing.
           </p>
         </div>
-
-        {/* Bento Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 lg:gap-8">
-          <BentoCard
-            tag="News Intelligence"
-            title="News-backed ideas, not generic filler."
-            description="Live search checks current headlines with Tavily before generating angles. Pick between 3 and 6 structured concepts per run."
-            icon={<Sparkles size={20} strokeWidth={2} />}
-            bg="bg-rg-yellow/20"
+        <div className="grid grid-cols-1 gap-6 md:grid-cols-6 lg:grid-cols-12">
+          <HumanGateCard />
+          <McpServerCard />
+          <SecondaryFeatureCard
+            icon={<Calendar className="mb-4 h-5 w-5 text-primary" strokeWidth={2.25} aria-hidden="true" />}
+            title="Visual editorial calendar"
+            description="Day, week, and month views with drag-and-drop rescheduling and immediate gap visibility."
+            surfaceClass="bg-card text-foreground"
+            bodyClass="text-muted-foreground"
           />
-          <BentoCard
-            tag="Template Engine"
-            title="Code-native slides, zero rendering artifacts."
-            description="Headlines are rendered from SVG/HTML layouts into 1080×1350 PNG decks without fuzzy diffusion artifacts or AI hallucinations."
-            icon={<Layers size={20} strokeWidth={2} />}
+          <SecondaryFeatureCard
+            icon={<Clapperboard className="mb-4 h-5 w-5 text-foreground" strokeWidth={2.25} aria-hidden="true" />}
+            title="30fps reels and manual studio"
+            description="Generate kinetic narrated reels or upload custom artwork, write captions, and schedule directly."
+            surfaceClass="bg-muted text-foreground"
+            bodyClass="text-muted-foreground"
           />
-          <BentoCard
-            tag="Safety Gate"
-            title="Human review before anything touches public feeds."
-            description="Every draft stays locked in a review queue until you approve. Request revisions in natural language or edit copy in real time."
-            icon={<Shield size={20} strokeWidth={2} />}
-          />
-          <BentoCard
-            tag="Visual Schedule"
-            title="Editorial calendar for the entire month."
-            description="Day, 4-day, week, and month views give immediate visibility on scheduled releases. Click any empty slot to target ideas at it."
-            icon={<Calendar size={20} strokeWidth={2} />}
-          />
-          <BentoCard
-            tag="Manual Studio"
-            title="Skip AI whenever you want total manual control."
-            description="Upload custom graphic assets, write slide headlines and captions, reorder slides, and schedule directly into the queue."
-            icon={<Sliders size={20} strokeWidth={2} />}
-          />
-          <BentoCard
-            tag="OAuth Pipeline"
-            title="Connect your accounts with native OAuth."
-            description="Link Instagram Business or Creator accounts, LinkedIn personal or company pages, and Pinterest boards per workspace."
-            icon={<Share2 size={20} strokeWidth={2} />}
+          <SecondaryFeatureCard
+            icon={<Share2 className="mb-4 h-5 w-5 text-primary" strokeWidth={2.25} aria-hidden="true" />}
+            title="Native OAuth and post analytics"
+            description="Connect Instagram, LinkedIn, and Pinterest boards and track impressions, clicks, and saves."
+            surfaceClass="bg-foreground text-background"
+            bodyClass="text-background/80"
           />
         </div>
       </div>

@@ -1,5 +1,7 @@
 export { LandingLogo } from './LandingLogo';
 export { LandingNav } from './LandingNav';
+export { LandingThemeToggle } from './LandingThemeToggle';
+export { SlideViewport } from './SlideViewport';
 export { HeroSection } from './HeroSection';
 export { HeroVisual } from './HeroVisual';
 export { TickerStrip } from './TickerStrip';

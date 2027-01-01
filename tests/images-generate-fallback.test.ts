@@ -222,4 +222,91 @@ describe('POST /api/images/generate all-slides Cloudinary fallback', () => {
     expect(data.post.content.assetStatus.slides['slide-1'].status).toBe('failed');
     expect(mockSaveAssetFile).not.toHaveBeenCalled();
   });
+
+  it('re-renders all 4 slides including stale Cloudinary og-slide-*.png when creativeDirection changes to light', async () => {
+    mockGenerateDirectGeminiImage.mockRejectedValue(
+      new Error('Model "gemini-3.1-flash-lite-image" is unavailable on the Free Tier (quota limit: 0).')
+    );
+
+    mockPostFindUnique.mockResolvedValueOnce({
+      id: 'cmws7o74n001f10nxdd7tzzo4',
+      userId: 'user-1',
+      platform: 'INSTAGRAM',
+      title: 'Gemini 4: The Next Evolution',
+      currentVersion: 3,
+      idea: { title: 'Gemini 4: The Next Evolution' },
+      content: {
+        format: 'carousel',
+        caption: 'Breakdown',
+        hashtags: ['#ai'],
+        altTexts: ['S1', 'S2', 'S3', 'S4'],
+        creativeDirection: {
+          theme: 'dark',
+          visualMode: 'ai_illustration',
+          palette: {
+            background: '#12141C',
+            surface: '#1B1E2B',
+            primaryText: '#F5F4FA',
+            secondaryText: '#9C98AE',
+            accent: '#8B7FE8',
+          },
+          typography: { headingFont: 'Inter', bodyFont: 'Inter', style: 'technical' },
+          tone: 'technical',
+        },
+        slides: [
+          { id: 'slide-1', headline: 'Slide 1', body: 'Body 1', imageUrl: '/api/og/slide?headline=Slide+1', order: 1 },
+          { id: 'slide-2', headline: 'Slide 2', body: 'Body 2', imageUrl: '/api/og/slide?headline=Slide+2', order: 2 },
+          { id: 'slide-3', headline: 'Slide 3', body: 'Body 3', imageUrl: '/api/og/slide?headline=Slide+3', order: 3 },
+          {
+            id: 'slide-4',
+            headline: 'Slide 4',
+            body: 'Body 4',
+            imageUrl: 'https://res.cloudinary.com/demo-cloud/image/upload/v1795375033/regardless/uploads/og-slide-1795375032003-4.png',
+            order: 4,
+          },
+        ],
+      },
+    });
+
+    mockPostUpdate.mockImplementationOnce(async ({ data }) => ({
+      id: 'cmws7o74n001f10nxdd7tzzo4',
+      userId: 'user-1',
+      title: 'Gemini 4: The Next Evolution',
+      currentVersion: data.currentVersion,
+      content: data.content,
+      idea: { title: 'Gemini 4: The Next Evolution' },
+      versions: [],
+    }));
+
+    const req = new NextRequest('http://localhost:3000/api/images/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        postId: 'cmws7o74n001f10nxdd7tzzo4',
+        generateAll: true,
+        mode: 'ai',
+        creativeDirection: {
+          theme: 'light',
+          visualMode: 'ai_illustration',
+          userOverrides: 'light theme',
+        },
+      }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.success).toBe(true);
+    expect(mockRenderSlideImageBuffer).toHaveBeenCalledTimes(4);
+    expect(mockSaveAssetFile).toHaveBeenCalledTimes(4);
+    for (let i = 0; i < 4; i++) {
+      expect(mockRenderSlideImageBuffer).toHaveBeenCalledWith(
+        expect.objectContaining({
+          slideNumber: i + 1,
+          direction: expect.objectContaining({ theme: 'light' }),
+        })
+      );
+      expect(data.post.content.slides[i].imageUrl).toContain(`slide-${i + 1}.png`);
+    }
+  });
 });

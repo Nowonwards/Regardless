@@ -119,6 +119,44 @@ describe('Multi-layout dynamic slide engine', () => {
       expect(React.isValidElement(el)).toBe(true);
     }
   });
+
+  it('renders unified top slide counter chrome and footer handle across core carousel layouts', () => {
+    const geminiDir = inferBrandAndMoodDirection('Google Gemini 4 launch');
+    const layouts = [
+      'keynote_hero',
+      'split_visual',
+      'metric_spotlight',
+      'bento_grid',
+      'editorial_quote',
+    ] as const;
+
+    const collectText = (node: unknown): string => {
+      if (node === null || node === undefined || typeof node === 'boolean') return '';
+      if (typeof node === 'string' || typeof node === 'number') return String(node);
+      if (Array.isArray(node)) return node.map(collectText).join(' ');
+      if (React.isValidElement<{ children?: unknown }>(node)) {
+        return collectText(node.props?.children);
+      }
+      return '';
+    };
+
+    for (const layout of layouts) {
+      const el = createDynamicSlideElement({
+        headline: 'Unified Deck Styling',
+        take: 'Every slide shares consistent chrome and visual identity.',
+        slideNumber: 2,
+        totalSlides: 4,
+        handle: '@regardless.ai',
+        direction: geminiDir,
+        layout,
+      });
+      const text = collectText(el);
+      expect(text).toMatch(/2\s*\/\s*4/);
+      expect(text).toContain('@regardless.ai');
+      expect(el.props.style.backgroundColor).toBe(geminiDir.palette.background);
+      expect(el.props.style.borderTop).toBeUndefined();
+    }
+  });
 });
 
 describe('30fps animated reel renderer & timeline helpers', () => {

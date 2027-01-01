@@ -166,8 +166,14 @@ async function generateTemplateSlideAndStore(params: {
   }
 }
 
+function isTemplateSlideImage(url?: string | null): boolean {
+  if (!url) return true;
+  if (url.startsWith('/api/og/slide') || url.includes('/api/og/slide?')) return true;
+  return /\/og-slide-[^/]+\.(png|jpg|jpeg|webp)(\?|$)/i.test(url);
+}
+
 function isCustomSlideImage(url?: string | null): boolean {
-  return Boolean(url && !url.startsWith('/api/og/slide'));
+  return Boolean(url && !isTemplateSlideImage(url));
 }
 
 export async function POST(request: NextRequest) {
@@ -213,7 +219,14 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Invalid post content' }, { status: 400 });
     }
 
+    const prevDirection = content.creativeDirection
+      ? parseCreativeDirection(content.creativeDirection)
+      : null;
     const direction = parseCreativeDirection(rawDirection || content.creativeDirection);
+    const directionChanged = Boolean(
+      rawDirection &&
+        (!prevDirection || JSON.stringify(prevDirection) !== JSON.stringify(direction))
+    );
     const aspectRatio = getPlatformSlideAspectRatio(post.platform, content.format);
     const aiCreds = mode === 'ai' ? await getResolvedAiCredentials(userId) : null;
     const nowIso = new Date().toISOString();
@@ -256,7 +269,7 @@ export async function POST(request: NextRequest) {
               aiError = e instanceof Error ? e.message : 'AI visual generation failed';
             }
 
-            if (!isCustomSlideImage(slide.imageUrl)) {
+            if (!isCustomSlideImage(slide.imageUrl) || directionChanged) {
               const fallbackUrl = await generateTemplateSlideAndStore({
                 headline: factLine,
                 take: takeLine,
@@ -388,7 +401,7 @@ export async function POST(request: NextRequest) {
     }
 
     if (!imageUrl) {
-      if (mode === 'ai' && isCustomSlideImage(targetSlide.imageUrl)) {
+      if (mode === 'ai' && isCustomSlideImage(targetSlide.imageUrl) && !directionChanged) {
         // Preserve existing valid AI or uploaded image on transient failure
         imageUrl = targetSlide.imageUrl!;
       } else {

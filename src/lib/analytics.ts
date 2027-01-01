@@ -1,6 +1,11 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { fetchPlatformPostAnalytics, SupportedPlatform } from '@/lib/composio';
+import {
+  ANALYTICS_CACHE_TTL_MS,
+  MAX_REFRESH_BATCH,
+  isAnalyticsCacheFresh,
+} from '@/lib/analytics-cache';
 import type {
   AnalyticsSummary,
   Platform,
@@ -10,8 +15,7 @@ import type {
   PostStatus,
 } from '@/types';
 
-export const ANALYTICS_CACHE_TTL_MS = 15 * 60 * 1000;
-const MAX_REFRESH_BATCH = 25;
+export { ANALYTICS_CACHE_TTL_MS, MAX_REFRESH_BATCH, isAnalyticsCacheFresh };
 
 interface PublishAttemptLike {
   status?: string;
@@ -38,6 +42,7 @@ export interface PostAnalyticsRecord {
   platformPostId: string | null;
   platformUrl: string | null;
   analytics: PostAnalytics | null;
+  refreshed?: boolean;
   note?: string;
 }
 
@@ -190,13 +195,6 @@ export function computeAnalyticsSummary(posts: PostRecordLike[]): AnalyticsSumma
   };
 }
 
-function isCacheFresh(analytics?: PostAnalytics | null): boolean {
-  if (!analytics?.fetchedAt) return false;
-  const fetchedMs = Date.parse(analytics.fetchedAt);
-  if (isNaN(fetchedMs)) return false;
-  return Date.now() - fetchedMs < ANALYTICS_CACHE_TTL_MS;
-}
-
 /**
  * Fetches (or returns cached) analytics for a single post and persists updates
  * into Post.content.analytics without requiring a Prisma schema migration.
@@ -234,11 +232,12 @@ export async function syncSinglePostAnalytics(
       platformPostId,
       platformUrl,
       analytics: content.analytics ?? null,
+      refreshed: false,
       note: 'Analytics are only available for published posts.',
     };
   }
 
-  if (!options?.forceRefresh && isCacheFresh(content.analytics)) {
+  if (!options?.forceRefresh && isAnalyticsCacheFresh(content.analytics)) {
     return {
       postId: post.id,
       title: post.title,
@@ -249,6 +248,7 @@ export async function syncSinglePostAnalytics(
       platformPostId,
       platformUrl,
       analytics: content.analytics ?? null,
+      refreshed: false,
     };
   }
 
@@ -302,18 +302,34 @@ export async function syncSinglePostAnalytics(
     platformPostId: analytics.platformPostId ?? platformPostId,
     platformUrl: analytics.platformUrl ?? platformUrl,
     analytics,
+    refreshed: true,
   };
 }
 
 /**
  * Returns aggregate cross-platform analytics across a user's published posts,
  * optionally refreshing live metrics from Composio (capped per call to avoid rate limits).
+ * When `postIds` is supplied, refresh and returned records are scoped to those posts while
+ * `summary` remains untruncated across all matching published posts.
  */
 export async function syncUserAnalytics(
   userId: string,
-  options?: { platform?: Platform; refresh?: boolean; limit?: number }
-): Promise<{ summary: AnalyticsSummary; posts: PostAnalyticsRecord[] }> {
+  options?: {
+    platform?: Platform;
+    refresh?: boolean;
+    forceRefresh?: boolean;
+    postIds?: string[];
+    limit?: number;
+  }
+): Promise<{ summary: AnalyticsSummary; posts: PostAnalyticsRecord[]; refreshedCount: number }> {
   const limit = Math.min(100, Math.max(1, Number(options?.limit) || 50));
+  const hasExplicitPostIds = Array.isArray(options?.postIds);
+  const requestedIds = hasExplicitPostIds
+    ? Array.from(new Set(options!.postIds!.map((id) => String(id).trim()).filter(Boolean)))
+    : [];
+  const requestedIdSet = new Set(requestedIds);
+  const requestedOrder = new Map(requestedIds.map((id, order) => [id, order]));
+
   const where: Record<string, unknown> = {
     userId,
     status: 'POSTED' as PostStatus,
@@ -331,18 +347,40 @@ export async function syncUserAnalytics(
   });
 
   const mutablePosts = [...posts];
+  let refreshedCount = 0;
+
   if (options?.refresh) {
-    const refreshIndices = mutablePosts
+    const forceRefresh = typeof options.forceRefresh === 'boolean' ? options.forceRefresh : true;
+    const candidates = mutablePosts
       .map((post, idx) => {
+        if (hasExplicitPostIds && !requestedIdSet.has(post.id)) {
+          return null;
+        }
         const content = (post.content || {}) as Partial<PostContent>;
-        return { idx, stale: !isCacheFresh(content.analytics) };
+        const stale = !isAnalyticsCacheFresh(content.analytics);
+        const parsedMs = content.analytics?.fetchedAt
+          ? Date.parse(content.analytics.fetchedAt)
+          : NaN;
+        const fetchedMs = Number.isFinite(parsedMs) ? parsedMs : 0;
+        const order = hasExplicitPostIds ? (requestedOrder.get(post.id) ?? idx) : idx;
+        return { idx, stale, fetchedMs, order };
       })
-      .sort((a, b) => Number(b.stale) - Number(a.stale) || a.idx - b.idx)
+      .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
+      .filter((entry) => forceRefresh || entry.stale)
+      .sort(
+        (a, b) =>
+          Number(b.stale) - Number(a.stale) ||
+          a.fetchedMs - b.fetchedMs ||
+          a.order - b.order
+      )
       .slice(0, MAX_REFRESH_BATCH);
 
-    for (const { idx } of refreshIndices) {
+    for (const { idx } of candidates) {
       const target = mutablePosts[idx];
-      const synced = await syncSinglePostAnalytics(userId, target.id, { forceRefresh: true });
+      const synced = await syncSinglePostAnalytics(userId, target.id, { forceRefresh });
+      if (synced?.refreshed) {
+        refreshedCount += 1;
+      }
       if (synced?.analytics) {
         const currentContent = (target.content || {}) as Record<string, unknown>;
         mutablePosts[idx] = {
@@ -356,7 +394,13 @@ export async function syncUserAnalytics(
     }
   }
 
-  const records: PostAnalyticsRecord[] = mutablePosts.slice(0, limit).map((post) => {
+  const postsForRecords = hasExplicitPostIds
+    ? mutablePosts
+        .filter((post) => requestedIdSet.has(post.id))
+        .sort((a, b) => (requestedOrder.get(a.id) ?? 0) - (requestedOrder.get(b.id) ?? 0))
+    : mutablePosts.slice(0, limit);
+
+  const records: PostAnalyticsRecord[] = postsForRecords.map((post) => {
     const content = (post.content || {}) as Partial<PostContent>;
     const { platformPostId, platformUrl } = extractPublishReference({
       content,
@@ -378,5 +422,6 @@ export async function syncUserAnalytics(
   return {
     summary: computeAnalyticsSummary(mutablePosts),
     posts: records,
+    refreshedCount,
   };
 }

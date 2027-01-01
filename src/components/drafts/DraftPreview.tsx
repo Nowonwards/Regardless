@@ -64,7 +64,7 @@ interface DraftPreviewProps {
     }>;
     ideaTitle?: string;
   };
-  onRevise: (postId: string, feedback: string) => void;
+  onRevise: (postId: string, feedback: string) => void | Promise<void>;
   onApprove: (postId: string) => void;
   onSchedule: (postId: string, date: Date) => void;
   onPublish?: (postId: string) => void;
@@ -106,6 +106,7 @@ export function DraftPreview({
   const [activeSlide, setActiveSlide] = useState(0);
   const [showRevisionInput, setShowRevisionInput] = useState(false);
   const [revisionFeedback, setRevisionFeedback] = useState('');
+  const [isRevising, setIsRevising] = useState(false);
   const [imageLoading, setImageLoading] = useState<Record<string, boolean>>({});
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [generatingSlideId, setGeneratingSlideId] = useState<string | null>(null);
@@ -402,7 +403,15 @@ export function DraftPreview({
         if (data.post) setPost(data.post);
       }
       if (!isVideo) {
-        const mode = resolved.visualMode === 'typography' ? 'template' : 'ai';
+        const usesTemplateCards =
+          slides.length > 0 &&
+          slides.every(
+            (s) =>
+              !s.imageUrl ||
+              s.imageUrl.startsWith('/api/og/slide') ||
+              /\/og-slide-/i.test(s.imageUrl)
+          );
+        const mode = resolved.visualMode === 'typography' || usesTemplateCards ? 'template' : 'ai';
         await handleGenerateImage(undefined, undefined, true, mode, undefined, undefined, resolved);
       }
     } catch (err) {
@@ -910,14 +919,16 @@ export function DraftPreview({
                 id="revision-feedback"
                 value={revisionFeedback}
                 onChange={(e) => setRevisionFeedback(e.target.value)}
+                disabled={isRevising}
                 placeholder="Describe what you'd like to change (e.g., 'make slide 3 punchier', 'different angle for the hook')..."
-                className="w-full min-h-[76px] p-3 border-2 border-border rounded-none text-xs font-mono focus:ring-2 focus:ring-accent focus:outline-none bg-background text-foreground"
+                className="w-full min-h-[76px] p-3 border-2 border-border rounded-none text-xs font-mono focus:ring-2 focus:ring-accent focus:outline-none bg-background text-foreground disabled:opacity-60"
                 rows={3}
               />
               <div className="flex justify-end gap-2">
                 <Button
                   variant="outline"
                   size="sm"
+                  disabled={isRevising}
                   className="rounded-none border-2 shadow-none"
                   onClick={() => {
                     setShowRevisionInput(false);
@@ -928,16 +939,29 @@ export function DraftPreview({
                 </Button>
                 <Button
                   size="sm"
-                  className="rounded-none border-2"
-                  onClick={() => {
-                    setPost((prev) => ({ ...prev, status: 'IN_REVISION' }));
-                    onRevise(post.id, revisionFeedback);
-                    setShowRevisionInput(false);
-                    setRevisionFeedback('');
+                  className="rounded-none border-2 gap-1.5"
+                  onClick={async () => {
+                    const trimmed = revisionFeedback.trim();
+                    if (!trimmed || isRevising) return;
+                    setIsRevising(true);
+                    try {
+                      await onRevise(post.id, trimmed);
+                      setShowRevisionInput(false);
+                      setRevisionFeedback('');
+                    } finally {
+                      setIsRevising(false);
+                    }
                   }}
-                  disabled={!revisionFeedback.trim()}
+                  disabled={!revisionFeedback.trim() || isRevising}
                 >
-                  Submit Revision
+                  {isRevising ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Revising...
+                    </>
+                  ) : (
+                    'Submit Revision'
+                  )}
                 </Button>
               </div>
             </div>

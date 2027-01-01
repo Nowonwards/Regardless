@@ -316,15 +316,15 @@ Output valid JSON only:
 
 export const REVISION_SYSTEM_PROMPT = `You are a content editor refining a social media post based on user feedback.
 
-Your task: Apply the user's feedback to improve the post while maintaining its core concept and platform appropriateness. Keep the tone direct, factual, and informative.
+Your task: Apply the user's feedback to improve the post while maintaining its core concept, cohesive visual identity, and platform appropriateness. Keep the tone direct, factual, and informative.
 
 Rules:
-- Only modify what the feedback addresses
-- Keep the same structure and format
-- Preserve informative technical accuracy
-- Return the complete updated post content
-
-Output format: Same as draft generation (complete PostContent object)`;
+- Only modify what the feedback addresses.
+- Preserve creativeDirection, format, and each slide's id, layout, and imageUrl unless the user's feedback explicitly asks to change visual style or slide structure.
+- Keep a cohesive visual direction across all slides (consistent creativeDirection, palette, typography, and complementary layouts).
+- If the user's feedback asks for a styling, theme, color, font, or visual consistency change, update creativeDirection cleanly and copy the styling request into creativeDirection.userOverrides while keeping all slides aligned to it.
+- Preserve informative technical accuracy.
+- Return the complete updated post content as strictly valid JSON matching the PostContent schema (no markdown commentary outside JSON).`;
 
 /**
  * Summarizes the user's initial prompt into a clean, concise chat title (ChatGPT style)
@@ -489,16 +489,28 @@ export function createRevisionPrompt(
   feedback: string,
   platform: string
 ): OllamaMessage[] {
+  const focusedContent: Record<string, unknown> = {
+    format: currentContent.format,
+    ...(currentContent.creativeDirection ? { creativeDirection: currentContent.creativeDirection } : {}),
+    slides: Array.isArray(currentContent.slides) ? currentContent.slides : [],
+    caption: currentContent.caption ?? '',
+    hashtags: Array.isArray(currentContent.hashtags) ? currentContent.hashtags : [],
+    altTexts: Array.isArray(currentContent.altTexts) ? currentContent.altTexts : [],
+    ...(currentContent.reel ? { reel: currentContent.reel } : {}),
+  };
+
   return [
     { role: 'system', content: REVISION_SYSTEM_PROMPT },
     {
       role: 'user',
-      content: `Current post content:
-${JSON.stringify(currentContent, null, 2)}
+      content: `Target platform: ${platform}
+
+Current post content:
+${JSON.stringify(focusedContent, null, 2)}
 
 User feedback: ${feedback}
 
-Return the complete revised post content.`,
+Return the complete revised post content as valid JSON.`,
     },
   ] as OllamaMessage[];
 }

@@ -307,6 +307,22 @@ function renderFooterChrome(
   );
 }
 
+function renderTopAccentBar(direction: CreativeDirection, width: number): React.ReactElement {
+  const stops = getGradientStops(direction);
+  return (
+    <div
+      style={{
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        width: `${width}px`,
+        height: '6px',
+        backgroundImage: `linear-gradient(90deg, ${stops[0]}, ${stops[1] || stops[0]}, ${stops[2] || stops[0]})`,
+      }}
+    />
+  );
+}
+
 function renderAmbientAura(
   direction: CreativeDirection,
   width: number,
@@ -442,16 +458,7 @@ function renderKeynoteHero(
       }}
     >
       {renderAmbientAura(direction, width, height, 'strong')}
-      <div
-        style={{
-          position: 'absolute',
-          top: 0,
-          left: 0,
-          width: `${width}px`,
-          height: '8px',
-          backgroundImage: `linear-gradient(90deg, ${stops[0]}, ${stops[1] || stops[0]}, ${stops[2] || stops[0]})`,
-        }}
-      />
+      {renderTopAccentBar(direction, width)}
 
       {renderTopChrome(data, direction, kicker)}
 
@@ -570,6 +577,7 @@ function renderMetricSpotlight(
       }}
     >
       {renderAmbientAura(direction, width, height, 'soft')}
+      {renderTopAccentBar(direction, width)}
       {renderTopChrome(data, direction, kicker)}
 
       <div
@@ -716,6 +724,7 @@ function renderBentoGrid(
       }}
     >
       {renderAmbientAura(direction, width, height, 'soft')}
+      {renderTopAccentBar(direction, width)}
       {renderTopChrome(data, direction, kicker)}
 
       <div
@@ -849,13 +858,14 @@ function renderEditorialQuote(
         width: `${width}px`,
         height: `${height}px`,
         backgroundColor: palette.background,
-        borderTop: `12px solid ${stops[0]}`,
-        padding: isWide ? '52px 76px' : '64px',
+        padding: isWide ? '56px 76px' : '64px',
         position: 'relative',
         overflow: 'hidden',
         fontFamily: 'Inter, system-ui, -apple-system, sans-serif',
       }}
     >
+      {renderAmbientAura(direction, width, height, 'soft')}
+      {renderTopAccentBar(direction, width)}
       {renderTopChrome(data, direction, kicker)}
 
       <div
@@ -939,109 +949,93 @@ function renderSplitVisual(
     <div
       style={{
         display: 'flex',
-        flexDirection: isWide ? 'row' : 'column',
+        flexDirection: 'column',
+        justifyContent: 'space-between',
         width: `${width}px`,
         height: `${height}px`,
         backgroundColor: palette.background,
+        padding: isWide ? '56px 76px' : '64px',
+        position: 'relative',
         overflow: 'hidden',
         fontFamily: 'Inter, system-ui, -apple-system, sans-serif',
       }}
     >
+      {renderAmbientAura(direction, width, height, 'soft')}
+      {renderTopAccentBar(direction, width)}
+      {renderTopChrome(data, direction, kicker)}
+
       <div
         style={{
           display: 'flex',
-          flexDirection: 'column',
-          justifyContent: 'space-between',
-          width: isWide ? '38%' : '100%',
-          height: isWide ? '100%' : '36%',
-          padding: isWide ? '56px 48px' : '56px 64px',
-          backgroundImage: `linear-gradient(145deg, ${stops[0]} 0%, ${stops[1] || palette.accent} 62%, ${stops[2] || palette.surface} 100%)`,
+          flexDirection: isWide ? 'row' : 'column',
+          width: '100%',
+          marginTop: 'auto',
+          marginBottom: 'auto',
+          backgroundColor: palette.surface,
+          border: `1.5px solid ${stops[0]}4D`,
+          borderRadius: '32px',
+          overflow: 'hidden',
           position: 'relative',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <span
-            style={{
-              color: 'rgba(255,255,255,0.92)',
-              fontSize: '18px',
-              fontWeight: 700,
-              letterSpacing: '2px',
-              textTransform: 'uppercase',
-              fontFamily: getMonoFontFamily(),
-            }}
-          >
-            {kicker}
-          </span>
-          <span
-            style={{
-              color: '#FFFFFF',
-              fontSize: '20px',
-              fontWeight: 700,
-              fontFamily: getMonoFontFamily(),
-              backgroundColor: 'rgba(0,0,0,0.22)',
-              borderRadius: '9999px',
-              padding: '8px 18px',
-            }}
-          >
-            {data.slideNumber}/{data.totalSlides}
-          </span>
-        </div>
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-          <span
-            style={{
-              color: 'rgba(255,255,255,0.88)',
-              fontSize: '84px',
-              fontWeight: 700,
-              lineHeight: 0.96,
-              letterSpacing: '-3px',
-              fontFamily: getMonoFontFamily(),
-            }}
-          >
-            0{data.slideNumber}
-          </span>
-          <span
-            style={{
-              color: 'rgba(255,255,255,0.86)',
-              fontSize: '20px',
-              fontWeight: 600,
-              textTransform: 'uppercase',
-              letterSpacing: '1.5px',
-            }}
-          >
-            {direction.brandInspiration || direction.tone}
-          </span>
-        </div>
-      </div>
-
-      <div
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-          justifyContent: 'space-between',
-          width: isWide ? '62%' : '100%',
-          height: isWide ? '100%' : '64%',
-          padding: isWide ? '64px 72px' : '56px 64px',
-          backgroundColor: palette.background,
         }}
       >
         <div
           style={{
             display: 'flex',
             flexDirection: 'column',
-            marginTop: 'auto',
-            marginBottom: 'auto',
-            gap: '28px',
+            justifyContent: 'space-between',
+            width: isWide ? '34%' : '100%',
+            padding: isWide ? '48px 40px' : '36px 44px',
+            backgroundColor: `${stops[0]}18`,
+            borderRight: isWide ? `4px solid ${stops[0]}` : 'none',
+            borderBottom: isWide ? 'none' : `4px solid ${stops[0]}`,
+            gap: '16px',
+          }}
+        >
+          <span
+            style={{
+              color: stops[0],
+              fontSize: isWide ? '88px' : '72px',
+              fontWeight: 700,
+              lineHeight: 0.96,
+              letterSpacing: '-3px',
+              fontFamily: getMonoFontFamily(),
+            }}
+          >
+            {String(data.slideNumber).padStart(2, '0')}
+          </span>
+          <span
+            style={{
+              color: palette.secondaryText,
+              fontSize: '18px',
+              fontWeight: 700,
+              textTransform: 'uppercase',
+              letterSpacing: '1.4px',
+              fontFamily: getMonoFontFamily(),
+            }}
+          >
+            {direction.brandInspiration || direction.tone}
+          </span>
+        </div>
+
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'center',
+            width: isWide ? '66%' : '100%',
+            padding: isWide ? '52px 56px' : '48px 44px',
+            gap: '24px',
           }}
         >
           <div
             style={{
               color: palette.primaryText,
               fontFamily: getHeadingFontFamily(direction),
-              fontSize: `${getHeadlineFontSize(headline, width, 0.92)}px`,
+              fontSize: `${getHeadlineFontSize(headline, width, 0.9)}px`,
               fontWeight: 700,
               lineHeight: 1.15,
               letterSpacing: '-1px',
+              wordBreak: 'break-word',
             }}
           >
             {headline}
@@ -1052,14 +1046,16 @@ function renderSplitVisual(
                 color: palette.secondaryText,
                 fontSize: `${getTakeFontSize(take, width)}px`,
                 lineHeight: 1.54,
+                wordBreak: 'break-word',
               }}
             >
               {take}
             </div>
           ) : null}
         </div>
-        {renderFooterChrome(data, direction)}
       </div>
+
+      {renderFooterChrome(data, direction)}
     </div>
   );
 }
@@ -1190,6 +1186,7 @@ function renderClassic(
       }}
     >
       {renderAmbientAura(direction, width, height, 'soft')}
+      {renderTopAccentBar(direction, width)}
       {renderTopChrome(data, direction, kicker)}
 
       <div

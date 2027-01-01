@@ -18,11 +18,13 @@ export const dynamic = 'force-dynamic';
 export const metadata = {
   title: 'Regardless: turn tech news into carousels',
   description:
-    'A content studio that finds what is happening in tech, turns the ideas you pick into finished carousels, and publishes them to your accounts.',
+    'Turn live tech news into code-rendered carousels, review every slide in one queue, and publish across your social accounts.',
 };
 
+/**
+ * Public marketing landing page. Redirects authenticated users straight to the chat studio.
+ */
 export default async function LandingPage() {
-  // Check authenticated session with NextAuth server session helper
   let isAuthenticated = false;
   try {
     const session = await getServerSession(authOptions);
@@ -35,7 +37,6 @@ export default async function LandingPage() {
     }
   }
 
-  // Fallback to getAuthUser (which also handles Clerk sessions)
   if (!isAuthenticated) {
     try {
       const user = await getAuthUser();
@@ -56,14 +57,16 @@ export default async function LandingPage() {
   const loginHref = '/sign-in';
 
   return (
-    <div className="min-h-screen bg-paper text-ink selection:bg-rg-yellow selection:text-ink font-sans">
+    <div className="min-h-[100dvh] bg-background font-sans text-foreground selection:bg-primary selection:text-primary-foreground">
       <LandingNav loginHref={loginHref} />
-      <HeroSection loginHref={loginHref} />
-      <TickerStrip />
-      <IdeateSection />
-      <SlidesSection />
-      <FeaturesSection />
-      <PipelineSection />
+      <main>
+        <HeroSection loginHref={loginHref} />
+        <TickerStrip />
+        <IdeateSection />
+        <SlidesSection />
+        <FeaturesSection />
+        <PipelineSection />
+      </main>
       <LandingFooter loginHref={loginHref} />
     </div>
   );
