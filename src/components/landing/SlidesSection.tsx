@@ -1,99 +1,196 @@
-import React from 'react';
+'use client';
 
-interface SlideCardProps {
-  index: string;
-  total: string;
-  headline: string;
-  subtext: string;
-  tag: string;
-  isHero?: boolean;
+import React, { useState } from 'react';
+import {
+  BRAND_DNA_PROFILES,
+  type BrandDnaProfile,
+  type BrandProfileId,
+} from '@/lib/brand-dna';
+import { SlideViewport } from './SlideViewport';
+import type { DynamicSlideCardData } from '@/lib/og/slide-layouts';
+
+interface ProfileOption {
+  id: BrandProfileId;
+  label: string;
 }
 
-function SlideCard({ index, total, headline, subtext, tag, isHero }: SlideCardProps) {
+const PROFILE_OPTIONS: ProfileOption[] = [
+  { id: 'developer_dark', label: 'Developer Dark' },
+  { id: 'anthropic_claude', label: 'Editorial Memo' },
+  { id: 'google_gemini', label: 'Keynote Spark' },
+  { id: 'openai', label: 'Minimal Grid' },
+];
+
+interface SlideSpec {
+  id: string;
+  caption: string;
+  archetypeLabel: string;
+  data: Omit<DynamicSlideCardData, 'direction'>;
+}
+
+const SLIDE_SPECS: SlideSpec[] = [
+  {
+    id: 'slide-1',
+    caption: 'Hook slide',
+    archetypeLabel: 'Keynote Hero',
+    data: {
+      slideNumber: 1,
+      totalSlides: 3,
+      handle: '@regardless.studio',
+      layout: 'keynote_hero',
+      kicker: 'Engineering Review',
+      headline: 'Your AI pair programmer is a junior with root access.',
+      take: 'Code assistants write fast code, not safe code. The review gate stays with you.',
+    },
+  },
+  {
+    id: 'slide-2',
+    caption: 'Proof slide',
+    archetypeLabel: 'Metric Spotlight',
+    data: {
+      slideNumber: 2,
+      totalSlides: 3,
+      handle: '@regardless.studio',
+      layout: 'metric_spotlight',
+      kicker: 'PR Volume',
+      metricValue: '3.2x',
+      metricLabel: 'Pull requests opened per engineer',
+      headline: 'Who reviews the code when volume triples?',
+      take: 'Speed without architecture creates debt that slows every future release.',
+    },
+  },
+  {
+    id: 'slide-3',
+    caption: 'Action slide',
+    archetypeLabel: 'Bento Grid',
+    data: {
+      slideNumber: 3,
+      totalSlides: 3,
+      handle: '@regardless.studio',
+      layout: 'bento_grid',
+      kicker: 'Checklist',
+      headline: 'Read the diff. Every single time.',
+      take: 'Automate boilerplate and keep humans at approval gates.',
+      bentoItems: [
+        { label: 'Lints', value: 'Strict', detail: 'Catch drift before review' },
+        { label: 'Tests', value: '90%', detail: 'Cover every changed branch' },
+        { label: 'Auth', value: 'Scoped', detail: 'Least-privilege defaults' },
+        { label: 'Gate', value: 'Human', detail: 'Approve before merging' },
+      ],
+    },
+  },
+];
+
+/**
+ * Toolbar switching the live Brand DNA visual preset across all previewed slide cards.
+ */
+function BrandProfileToolbar({
+  profileId,
+  onSelect,
+}: {
+  profileId: BrandProfileId;
+  onSelect: (id: BrandProfileId) => void;
+}) {
   return (
     <div
-      className={`bg-slide-bg border-2 border-ink p-5 md:p-6 flex flex-col justify-between aspect-[4/5] ${
-        isHero ? 'shadow-hard-12' : 'shadow-hard-6'
-      }`}
+      className="mb-8 flex flex-wrap items-center gap-2.5"
+      role="group"
+      aria-label="Brand DNA visual profiles"
     >
-      <div className="flex items-center justify-between">
-        <span className="bg-slide-pill text-slide-bg font-mono text-[11px] font-bold px-2 py-0.5">
-          {index} / {total}
-        </span>
-        <div className="flex items-center gap-1.5">
-          <div className="w-8 h-1 bg-slide-accent" />
-          <div className="w-3 h-1 bg-slide-accent/40" />
-        </div>
-      </div>
-
-      <div className="my-auto py-4 space-y-3">
-        <span className="font-mono text-[10px] text-rg-muted-dark uppercase tracking-wider block">
-          {tag}
-        </span>
-        <h3 className="text-slide-headline font-sans font-black text-lg md:text-xl lg:text-2xl leading-[1.02] tracking-[-0.02em]">
-          {headline}
-        </h3>
-        <p className="text-rg-muted-dark font-sans text-xs md:text-sm leading-relaxed">
-          {subtext}
-        </p>
-      </div>
-
-      <div className="pt-3 border-t border-rg-dashed-dark/40 flex items-center justify-between">
-        <span className="text-rg-muted-dark font-mono text-[11px] uppercase tracking-wider">
-          @techleader
-        </span>
-        <span className="text-rg-muted-dark font-mono text-[10px]">
-          1080 × 1350 // NATIVE
-        </span>
-      </div>
+      {PROFILE_OPTIONS.map((option) => {
+        const isSelected = option.id === profileId;
+        const profile = BRAND_DNA_PROFILES[option.id];
+        return (
+          <button
+            key={option.id}
+            type="button"
+            aria-pressed={isSelected}
+            onClick={() => onSelect(option.id)}
+            className={`inline-flex items-center gap-2.5 whitespace-nowrap border-2 border-border px-4 py-2 font-mono text-xs font-bold uppercase tracking-[0.04em] transition-all ${
+              isSelected
+                ? 'bg-foreground text-background shadow-hard'
+                : 'bg-card text-foreground hover:bg-muted'
+            }`}
+          >
+            <span
+              className="h-3 w-3 shrink-0 border border-current"
+              style={{ backgroundColor: profile.palette.accent }}
+              aria-hidden="true"
+            />
+            <span>{option.label}</span>
+          </button>
+        );
+      })}
     </div>
   );
 }
 
+/**
+ * Framed slide preview card pairing a live Satori layout viewport with its archetype caption.
+ */
+function SlideArchetypeCard({
+  slide,
+  profile,
+}: {
+  slide: SlideSpec;
+  profile: BrandDnaProfile;
+}) {
+  return (
+    <figure className="flex flex-col border-2 border-border bg-card shadow-hard-6 transition-transform duration-150 hover:-translate-y-1">
+      <SlideViewport
+        data={{
+          ...slide.data,
+          direction: {
+            theme: profile.theme,
+            visualMode: profile.visualMode,
+            mood: profile.mood,
+            motif: profile.motif,
+            palette: profile.palette,
+            gradientStops: profile.gradientStops,
+            typography: profile.typography,
+            brandInspiration: profile.brandInspiration,
+            handle: '@regardless.studio',
+          },
+        }}
+      />
+      <figcaption className="flex items-center justify-between border-t-2 border-border bg-card px-4 py-3 font-mono text-[11px] font-bold uppercase tracking-[0.04em]">
+        <span className="text-foreground">{slide.archetypeLabel}</span>
+        <span className="text-muted-foreground">{slide.caption}</span>
+      </figcaption>
+    </figure>
+  );
+}
+
+/**
+ * Full-width interactive showcase powered by live Brand DNA profiles and Satori slide layouts.
+ */
 export function SlidesSection() {
+  const [profileId, setProfileId] = useState<BrandProfileId>('developer_dark');
+  const activeProfile = BRAND_DNA_PROFILES[profileId];
+
   return (
     <section
       id="slides"
-      className="w-full bg-paper border-b-2 border-ink py-14 md:py-20 lg:py-[104px]"
+      className="w-full border-b-2 border-border bg-background py-16 md:py-20 lg:py-24"
     >
-      <div className="max-w-[1280px] mx-auto px-5 md:px-8 lg:px-12">
-        <div className="max-w-[720px] mb-12">
-          <span className="font-mono text-xs md:text-sm font-bold text-rg-yellow uppercase tracking-[0.05em] mb-4 block">
-            02 / Slides
+      <div className="mx-auto max-w-[1280px] px-5 md:px-8 lg:px-12">
+        <div className="mb-8 max-w-[680px]">
+          <span className="mb-4 inline-block border-2 border-border bg-highlight px-2.5 py-0.5 font-mono text-[11px] font-bold uppercase tracking-[0.06em] text-highlight-foreground">
+            Slide Engine
           </span>
-          <h2 className="font-sans font-black text-[38px] md:text-[56px] lg:text-[64px] leading-[0.96] tracking-[-0.03em] text-ink select-none">
+          <h2 className="font-sans text-3xl font-black leading-[0.98] tracking-[-0.03em] text-foreground sm:text-4xl md:text-5xl">
             Text rendered from code. Never misspelled.
           </h2>
-          <p className="font-sans text-ink/80 text-base md:text-lg lg:text-xl leading-relaxed mt-6">
-            Slides are rendered at 1080×1350 from precise code templates, not synthesized by an
-            image model. Headlines come out crisp, legible, and typo-free every time.
+          <p className="mt-4 font-sans text-base leading-relaxed text-muted-foreground md:text-lg">
+            Every slide compiles from Satori layout primitives at native resolution, adapting
+            typography and color through Brand DNA profiles.
           </p>
         </div>
-
-        {/* 3-Slide Carousel Preview Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 lg:gap-8">
-          <SlideCard
-            index="1"
-            total="3"
-            tag="The Hook"
-            headline="Your AI pair programmer is a junior with root access."
-            subtext="Code assistants write fast code, not safe code. The review burden is on you."
-          />
-          <SlideCard
-            index="2"
-            total="3"
-            tag="The Reality"
-            headline="Who reviews the code when volume triples?"
-            subtext="Speed without architecture leads to technical debt that slows every future release."
-            isHero={true}
-          />
-          <SlideCard
-            index="3"
-            total="3"
-            tag="The Principle"
-            headline="Read the diff. Every single time."
-            subtext="Automate the boilerplate, enforce strict lints, and keep humans at the approval gate."
-          />
+        <BrandProfileToolbar profileId={profileId} onSelect={setProfileId} />
+        <div className="grid grid-cols-1 gap-6 md:grid-cols-3 lg:gap-8">
+          {SLIDE_SPECS.map((slide) => (
+            <SlideArchetypeCard key={slide.id} slide={slide} profile={activeProfile} />
+          ))}
         </div>
       </div>
     </section>

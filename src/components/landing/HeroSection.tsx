@@ -6,62 +6,59 @@ interface HeroSectionProps {
   loginHref?: string;
 }
 
+/**
+ * Primary and secondary hero CTA buttons keeping labels single-line across viewports.
+ */
+function HeroActions({ loginHref }: { loginHref: string }) {
+  return (
+    <div className="mt-8 flex w-full flex-col items-stretch gap-3.5 sm:w-auto sm:flex-row sm:items-center">
+      <Link
+        href={loginHref}
+        className="inline-flex min-h-[48px] items-center justify-center whitespace-nowrap border-2 border-border bg-primary px-7 font-mono text-sm font-bold uppercase tracking-[0.05em] text-primary-foreground shadow-hard-6 transition-all hover:translate-x-[2px] hover:translate-y-[2px] hover:shadow-[4px_4px_0_0_var(--border)] active:translate-x-[6px] active:translate-y-[6px] active:shadow-none"
+      >
+        Open Studio
+      </Link>
+      <Link
+        href="#ideate"
+        className="inline-flex min-h-[48px] items-center justify-center whitespace-nowrap border-2 border-border bg-card px-7 font-mono text-sm font-bold uppercase tracking-[0.05em] text-foreground transition-colors hover:bg-muted active:bg-muted/80"
+      >
+        Explore workflow
+      </Link>
+    </div>
+  );
+}
+
+/**
+ * Asymmetric 12-column hero section sized to fit comfortably above the fold on desktop.
+ */
 export function HeroSection({ loginHref = '/sign-in' }: HeroSectionProps) {
   return (
-    <section id="top" className="w-full bg-paper border-b-2 border-ink py-14 md:py-20 lg:py-[104px]">
-      <div className="max-w-[1280px] mx-auto px-5 md:px-8 lg:px-12">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-8 items-center">
-          {/* Left Column: Headlines & CTAs */}
-          <div className="lg:col-span-7 flex flex-col items-start">
-            {/* Platform Badges */}
-            <div className="flex flex-wrap items-center gap-2.5 mb-6 md:mb-8">
-              <span className="inline-flex items-center px-3 py-1 bg-rg-orange text-ink border-2 border-ink font-mono text-[12px] uppercase font-bold tracking-[0.05em]">
-                Instagram
+    <section
+      id="top"
+      className="flex w-full items-center border-b-2 border-border bg-background pb-14 pt-10 md:pb-16 md:pt-14 lg:min-h-[calc(100dvh-68px)] lg:pb-20 lg:pt-16"
+    >
+      <div className="mx-auto w-full max-w-[1280px] px-5 md:px-8 lg:px-12">
+        <div className="grid grid-cols-1 items-center gap-12 lg:grid-cols-12 lg:gap-10">
+          <div className="flex flex-col items-start lg:col-span-6">
+            <span className="mb-6 inline-flex items-center border-2 border-border bg-card px-3 py-1 font-mono text-[11px] font-bold uppercase tracking-[0.06em] text-foreground shadow-hard-sm">
+              Instagram / LinkedIn / Pinterest
+            </span>
+            <h1 className="font-sans text-4xl font-black leading-[0.98] tracking-[-0.035em] text-foreground sm:text-5xl lg:text-[56px] xl:text-[62px]">
+              <span className="block">
+                <span>Ideas in.</span>{' '}
+                <span>Posts out.</span>
               </span>
-              <span className="inline-flex items-center px-3 py-1 bg-rg-yellow text-ink border-2 border-ink font-mono text-[12px] uppercase font-bold tracking-[0.05em]">
-                Pinterest
-              </span>
-              <span className="inline-flex items-center px-3 py-1 bg-rg-blue text-white border-2 border-ink font-mono text-[12px] uppercase font-bold tracking-[0.05em]">
-                LinkedIn
-              </span>
-            </div>
-
-            {/* H1 3-line headline */}
-            <h1 className="font-sans font-black text-[52px] md:text-[88px] lg:text-[104px] leading-[0.94] tracking-[-0.035em] text-ink select-none">
-              <span className="block">Ideas in.</span>
-              <span className="block">Posts out.</span>
-              <span className="inline-block mt-2 md:mt-3">
-                <span className="inline-block bg-rg-yellow border-2 border-ink shadow-hard-8 -ml-[14px] px-[14px] py-1 text-ink">
-                  Regardless.
-                </span>
+              <span className="mt-2 inline-block border-2 border-border bg-highlight px-3 py-0.5 text-highlight-foreground shadow-hard">
+                Regardless.
               </span>
             </h1>
-
-            {/* Descriptive Body */}
-            <p className="font-sans text-ink/90 text-lg md:text-xl lg:text-[22px] leading-relaxed max-w-[580px] mt-6 md:mt-8">
-              A content studio that finds what is happening in tech, turns the ideas you pick into
-              finished carousels, and publishes them to your accounts.
+            <p className="mt-6 max-w-[500px] font-sans text-base leading-relaxed text-muted-foreground sm:text-lg md:text-[19px]">
+              Turn live tech news into code-rendered carousels, review every slide in one queue,
+              and publish across your social accounts.
             </p>
-
-            {/* CTAs */}
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-4 mt-8 md:mt-10 w-full sm:w-auto">
-              <Link
-                href={loginHref}
-                className="inline-flex items-center justify-center bg-rg-orange text-ink border-2 border-ink font-mono text-sm md:text-base uppercase font-bold tracking-[0.05em] px-8 min-h-[48px] shadow-hard-6 hover:translate-x-[2px] hover:translate-y-[2px] hover:shadow-[4px_4px_0_#111111] active:translate-x-[6px] active:translate-y-[6px] active:shadow-none transition-all rounded-none"
-              >
-                Start a session
-              </Link>
-              <Link
-                href="#ideate"
-                className="inline-flex items-center justify-center bg-paper text-ink border-2 border-ink font-mono text-sm md:text-base uppercase font-bold tracking-[0.05em] px-8 min-h-[48px] hover:bg-white active:bg-paper/70 transition-colors rounded-none"
-              >
-                See how it works
-              </Link>
-            </div>
+            <HeroActions loginHref={loginHref} />
           </div>
-
-          {/* Right Column: Hero Visual Stack */}
-          <div className="lg:col-span-5 w-full">
+          <div className="w-full lg:col-span-6">
             <HeroVisual />
           </div>
         </div>
