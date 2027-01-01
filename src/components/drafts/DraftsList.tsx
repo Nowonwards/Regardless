@@ -40,7 +40,7 @@ interface PostWithRelationsExtended extends PostWithRelations {
 interface DraftsListProps {
   posts: PostWithRelationsExtended[];
   initialPostId?: string | null;
-  onRevise: (postId: string, feedback: string) => void;
+  onRevise: (postId: string, feedback: string) => void | Promise<void>;
   onApprove: (postId: string) => void;
   onSchedule: (postId: string, date: Date) => void;
   onPublish?: (postId: string) => void;

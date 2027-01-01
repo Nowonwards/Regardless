@@ -59,7 +59,7 @@ function DraftsPageContent() {
     }
   };
 
-  const handleRevise = async (postId: string, feedback: string) => {
+  const handleRevise = async (postId: string, feedback: string): Promise<void> => {
     try {
       const res = await fetch('/api/drafts', {
         method: 'PATCH',
@@ -71,6 +71,10 @@ function DraftsPageContent() {
         setPosts((prev) =>
           prev.map((p) => (p.id === postId ? data.post : p))
         );
+        toast({
+          title: 'Revision applied',
+          description: 'Updated draft copy and synced slide visuals.',
+        });
       } else {
         toast({
           title: 'Revision failed',
