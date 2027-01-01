@@ -8,6 +8,7 @@ const isPublicRoute = createRouteMatcher([
   '/sign-out(.*)',
   '/api/cron(.*)',
   '/api/og(.*)',
+  '/api/mcp(.*)',
   '/reels(.*)',
 ]);
 

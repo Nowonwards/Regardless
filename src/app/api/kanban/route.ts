@@ -44,8 +44,12 @@ export async function GET(request: NextRequest) {
           platform: p.platform,
           title: p.title,
           ideaTitle: p.idea?.title,
+          content: p.content,
           scheduledAt: p.scheduledAt,
+          publishedAt: p.publishedAt,
+          errorMessage: p.errorMessage,
           status: p.status,
+          createdAt: p.createdAt,
           updatedAt: p.updatedAt,
         })),
     }));

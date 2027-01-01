@@ -1,18 +1,36 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { processScheduledPosts } from '@/lib/jobs/scheduler';
 
+function secretsEqual(provided: string, expected: string): boolean {
+  const providedBuf = Buffer.from(provided, 'utf8');
+  const expectedBuf = Buffer.from(expected, 'utf8');
+  if (providedBuf.length !== expectedBuf.length) {
+    return false;
+  }
+  return crypto.timingSafeEqual(providedBuf, expectedBuf);
+}
+
 function isAuthorized(request: NextRequest): boolean {
-  const cronSecret = process.env.CRON_SECRET;
-  if (!cronSecret) return true; // If no secret configured, allow
+  const cronSecret = process.env.CRON_SECRET?.trim();
+  if (!cronSecret) {
+    // Fail closed outside local development
+    return process.env.NODE_ENV === 'development';
+  }
 
   const authHeader = request.headers.get('authorization');
-  if (authHeader === `Bearer ${cronSecret}`) return true;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const token = authHeader.slice(7).trim();
+    if (secretsEqual(token, cronSecret)) {
+      return true;
+    }
+  }
 
-  const urlSecret = request.nextUrl.searchParams.get('secret') || request.nextUrl.searchParams.get('key');
-  if (urlSecret === cronSecret) return true;
-
-  // In local development mode, permit unauthenticated triggers
-  if (process.env.NODE_ENV === 'development') return true;
+  const urlSecret =
+    request.nextUrl.searchParams.get('secret') || request.nextUrl.searchParams.get('key');
+  if (urlSecret && secretsEqual(urlSecret, cronSecret)) {
+    return true;
+  }
 
   return false;
 }

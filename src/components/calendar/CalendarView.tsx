@@ -30,9 +30,9 @@ import {
   startOfMonth,
   endOfMonth,
   eachDayOfInterval,
-  isSameDay,
   startOfDay,
   addDays,
+  addMonths,
   isToday,
   isWeekend,
   isBefore,
@@ -40,10 +40,19 @@ import {
 
 export type CalendarViewType = 'month' | 'week' | 'day' | 'agenda';
 
+/**
+ * Formats a Date into a local yyyy-MM-dd key so calendar bucketing matches
+ * the user's local timezone instead of shifting across UTC boundaries.
+ */
+export function getLocalDayKey(date: Date | string): string {
+  return format(new Date(date), 'yyyy-MM-dd');
+}
+
 interface CalendarViewProps {
   posts: PostWithRelations[];
   onPostClick: (post: PostWithRelations) => void;
   onCreatePost: (date: Date, platform?: Platform) => void;
+  onDateChange?: (date: Date) => void;
 }
 
 const PLATFORM_CONFIG: Record<Platform, { name: string; borderAccent: string; pillClass: string; icon: React.ReactNode }> = {
@@ -78,10 +87,15 @@ const STATUS_BADGES: Record<PostStatus, { label: string; className: string }> = 
   FAILED: { label: 'FAILED', className: 'badge-failed' },
 };
 
-export function CalendarView({ posts, onPostClick, onCreatePost }: CalendarViewProps) {
+export function CalendarView({ posts, onPostClick, onCreatePost, onDateChange }: CalendarViewProps) {
   const [currentDate, setCurrentDate] = useState<Date>(new Date());
   const [viewType, setViewType] = useState<CalendarViewType>('week');
   const [inspectingPost, setInspectingPost] = useState<PostWithRelations | null>(null);
+
+  const updateCurrentDate = (next: Date) => {
+    setCurrentDate(next);
+    onDateChange?.(next);
+  };
 
   const isPastDate = (day: Date) => {
     return isBefore(startOfDay(day), startOfDay(new Date()));
@@ -106,18 +120,22 @@ export function CalendarView({ posts, onPostClick, onCreatePost }: CalendarViewP
   };
 
   const navigate = (direction: 'prev' | 'next') => {
-    setCurrentDate((prev) => {
-      switch (viewType) {
-        case 'day':
-          return addDays(prev, direction === 'next' ? 1 : -1);
-        case 'week':
-          return addDays(prev, direction === 'next' ? 7 : -7);
-        case 'month':
-          return addDays(prev, direction === 'next' ? 30 : -30);
-        case 'agenda':
-          return prev;
-      }
-    });
+    const delta = direction === 'next' ? 1 : -1;
+    let next = currentDate;
+    switch (viewType) {
+      case 'day':
+        next = addDays(currentDate, delta);
+        break;
+      case 'week':
+        next = addDays(currentDate, delta * 7);
+        break;
+      case 'month':
+        next = addMonths(currentDate, delta);
+        break;
+      case 'agenda':
+        return;
+    }
+    updateCurrentDate(next);
   };
 
   const visibleDays = getVisibleDays();
@@ -126,7 +144,7 @@ export function CalendarView({ posts, onPostClick, onCreatePost }: CalendarViewP
     posts.forEach((post) => {
       const rawDate = post.publishedAt || post.scheduledAt || (post.status === 'POSTED' ? post.updatedAt : null);
       if (!rawDate) return;
-      const key = new Date(rawDate).toISOString().split('T')[0];
+      const key = getLocalDayKey(rawDate);
       if (!map.has(key)) map.set(key, []);
       map.get(key)!.push(post);
     });
@@ -150,7 +168,7 @@ export function CalendarView({ posts, onPostClick, onCreatePost }: CalendarViewP
           <Button
             variant="outline"
             size="sm"
-            onClick={() => setCurrentDate(new Date())}
+            onClick={() => updateCurrentDate(new Date())}
             className="h-7 text-xs rounded-none font-mono font-medium px-2.5 border border-border"
           >
             Today
@@ -195,11 +213,11 @@ export function CalendarView({ posts, onPostClick, onCreatePost }: CalendarViewP
                 <CalendarDays className="h-3.5 w-3.5 text-muted-foreground" />
               </button>
             </PopoverTrigger>
-            <PopoverContent className="w-auto p-0 rounded-none border border-border shadow-[4px_4px_0_0_#0B0B0C] dark:shadow-[4px_4px_0_0_#F4F1EA]" align="start">
+            <PopoverContent className="w-auto p-0 rounded-none border border-border shadow-[4px_4px_0_0_var(--border)]" align="start">
               <Calendar
                 mode="single"
                 selected={currentDate}
-                onSelect={(date) => date && setCurrentDate(date)}
+                onSelect={(date) => date && updateCurrentDate(date)}
               />
             </PopoverContent>
           </Popover>
@@ -211,6 +229,7 @@ export function CalendarView({ posts, onPostClick, onCreatePost }: CalendarViewP
             <button
               key={v}
               type="button"
+              aria-pressed={viewType === v}
               onClick={() => setViewType(v)}
               className={cn(
                 'px-2.5 py-0.5 text-xs font-mono font-medium rounded-none transition-all capitalize',
@@ -246,7 +265,7 @@ export function CalendarView({ posts, onPostClick, onCreatePost }: CalendarViewP
                     <span className={cn('text-[10px] font-mono font-medium uppercase tracking-wider', today ? 'text-foreground dark:text-primary font-bold' : 'text-muted-foreground')}>
                       {format(day, 'EEE')}
                     </span>
-                    <span className={cn('text-base font-mono font-semibold h-6 w-6 flex items-center justify-center rounded-none', today ? 'bg-primary text-primary-foreground font-bold' : 'text-foreground')}>
+                    <span className={cn('text-base font-mono font-semibold tabular-nums h-6 w-6 flex items-center justify-center rounded-none', today ? 'bg-primary text-primary-foreground font-bold' : 'text-foreground')}>
                       {format(day, 'd')}
                     </span>
                   </div>
@@ -257,7 +276,7 @@ export function CalendarView({ posts, onPostClick, onCreatePost }: CalendarViewP
             {/* Day Columns */}
             <div className="flex-1 min-h-0 grid grid-cols-7 divide-x divide-border-subtle overflow-hidden">
               {visibleDays.map((day) => {
-                const dayKey = day.toISOString().split('T')[0];
+                const dayKey = getLocalDayKey(day);
                 const dayPosts = postsByDay.get(dayKey) || [];
                 const today = isToday(day);
                 const weekend = isWeekend(day);
@@ -293,9 +312,17 @@ export function CalendarView({ posts, onPostClick, onCreatePost }: CalendarViewP
                           return (
                             <div
                               key={post.id}
+                              role="button"
+                              tabIndex={0}
                               onClick={() => setInspectingPost(post)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  setInspectingPost(post);
+                                }
+                              }}
                               className={cn(
-                                'p-2 rounded-none border border-border bg-card hover:shadow-[4px_4px_0_0_var(--border)] cursor-pointer transition-all duration-100 border-l-[4px] text-left group space-y-1',
+                                'p-2 rounded-none border border-border bg-card hover:shadow-[4px_4px_0_0_var(--border)] cursor-pointer transition-all duration-100 border-l-[4px] text-left group space-y-1 focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2',
                                 config.borderAccent
                               )}
                             >
@@ -346,7 +373,7 @@ export function CalendarView({ posts, onPostClick, onCreatePost }: CalendarViewP
               <div>
                 <h3 className="text-base font-bold">{format(currentDate, 'EEEE, MMMM d, yyyy')}</h3>
                 <p className="text-xs text-muted-foreground font-mono">
-                  {(postsByDay.get(currentDate.toISOString().split('T')[0]) || []).length} post(s) scheduled or published
+                  {(postsByDay.get(getLocalDayKey(currentDate)) || []).length} post(s) scheduled or published
                 </p>
               </div>
               {!isPastDate(currentDate) && (
@@ -358,46 +385,74 @@ export function CalendarView({ posts, onPostClick, onCreatePost }: CalendarViewP
             </div>
 
             <div className="space-y-2.5">
-              {(postsByDay.get(currentDate.toISOString().split('T')[0]) || []).map((post) => {
-                const config = PLATFORM_CONFIG[post.platform];
-                const postDate = post.publishedAt || post.scheduledAt || post.updatedAt;
-
-                return (
-                  <div
-                    key={post.id}
-                    onClick={() => setInspectingPost(post)}
-                    className={cn(
-                      'p-3.5 rounded-none border border-border bg-card hover:shadow-[4px_4px_0_0_var(--border)] cursor-pointer transition-all duration-100 border-l-[4px] flex items-center justify-between gap-4',
-                      config.borderAccent
-                    )}
-                  >
-                    <div className="space-y-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <Badge variant="outline" className={cn('text-xs font-mono font-semibold px-2 py-0.5 rounded-none border', config.pillClass)}>
-                          {config.icon}
-                          <span className="ml-1">{post.platform}</span>
-                        </Badge>
-                        <Badge className={cn('text-xs font-mono font-medium rounded-none border', STATUS_BADGES[post.status].className)} variant="outline">
-                          {STATUS_BADGES[post.status].label}
-                        </Badge>
-                        <span className="text-xs font-mono text-muted-foreground flex items-center gap-1">
-                          <Clock className="h-3.5 w-3.5" />
-                          {postDate && format(new Date(postDate), 'h:mm a')}
-                        </span>
-                      </div>
-                      <h4 className="font-display font-bold text-sm truncate">{post.title}</h4>
-                      <p className="text-xs text-muted-foreground truncate max-w-xl">
-                        {post.content?.caption || 'No caption'}
-                      </p>
-                    </div>
-
-                    <Button variant="ghost" size="sm" className="shrink-0 text-xs gap-1 rounded-none">
-                      Inspect
-                      <ChevronRight className="h-4 w-4" />
+              {(postsByDay.get(getLocalDayKey(currentDate)) || []).length === 0 ? (
+                <div className="flex flex-col items-center justify-center py-14 px-4 border-2 border-dashed border-border bg-surface/40 text-center">
+                  <CalendarDays className="h-8 w-8 text-muted-foreground mb-2.5" />
+                  <h4 className="font-sans text-sm font-bold text-foreground mb-1">
+                    No posts for this day
+                  </h4>
+                  <p className="font-mono text-xs text-muted-foreground mb-4 max-w-xs">
+                    {isPastDate(currentDate)
+                      ? 'Nothing was published or scheduled on this date.'
+                      : 'Plan ahead by drafting a post for this slot.'}
+                  </p>
+                  {!isPastDate(currentDate) && (
+                    <Button size="sm" onClick={() => onCreatePost(currentDate)}>
+                      <Plus className="h-3.5 w-3.5 mr-1.5" />
+                      Create Post
                     </Button>
-                  </div>
-                );
-              })}
+                  )}
+                </div>
+              ) : (
+                (postsByDay.get(getLocalDayKey(currentDate)) || []).map((post) => {
+                  const config = PLATFORM_CONFIG[post.platform];
+                  const postDate = post.publishedAt || post.scheduledAt || post.updatedAt;
+
+                  return (
+                    <div
+                      key={post.id}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => setInspectingPost(post)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setInspectingPost(post);
+                        }
+                      }}
+                      className={cn(
+                        'p-3.5 rounded-none border border-border bg-card hover:shadow-[4px_4px_0_0_var(--border)] cursor-pointer transition-all duration-100 border-l-[4px] flex items-center justify-between gap-4 focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2',
+                        config.borderAccent
+                      )}
+                    >
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex items-center gap-2">
+                          <Badge variant="outline" className={cn('text-xs font-mono font-semibold px-2 py-0.5 rounded-none border', config.pillClass)}>
+                            {config.icon}
+                            <span className="ml-1">{post.platform}</span>
+                          </Badge>
+                          <Badge className={cn('text-xs font-mono font-medium rounded-none border', STATUS_BADGES[post.status].className)} variant="outline">
+                            {STATUS_BADGES[post.status].label}
+                          </Badge>
+                          <span className="text-xs font-mono text-muted-foreground flex items-center gap-1 tabular-nums">
+                            <Clock className="h-3.5 w-3.5" />
+                            {postDate && format(new Date(postDate), 'h:mm a')}
+                          </span>
+                        </div>
+                        <h4 className="font-display font-bold text-sm truncate">{post.title}</h4>
+                        <p className="text-xs text-muted-foreground truncate max-w-xl">
+                          {post.content?.caption || 'No caption'}
+                        </p>
+                      </div>
+
+                      <Button variant="ghost" size="sm" className="shrink-0 text-xs gap-1 rounded-none">
+                        Inspect
+                        <ChevronRight className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  );
+                })
+              )}
             </div>
           </div>
         )}
@@ -425,7 +480,7 @@ export function CalendarView({ posts, onPostClick, onCreatePost }: CalendarViewP
                 return allDays.map((day) => {
                   const today = isToday(day);
                   const isCurrentMonth = day.getMonth() === currentDate.getMonth();
-                  const dayKey = day.toISOString().split('T')[0];
+                  const dayKey = getLocalDayKey(day);
                   const dayPosts = postsByDay.get(dayKey) || [];
                   const isPast = isPastDate(day);
 
@@ -445,14 +500,14 @@ export function CalendarView({ posts, onPostClick, onCreatePost }: CalendarViewP
                       <div className="flex items-center justify-between">
                         <span
                           className={cn(
-                            'text-[11px] font-mono font-semibold h-4.5 w-4.5 flex items-center justify-center rounded-none',
+                            'text-[11px] font-mono font-semibold tabular-nums h-4.5 w-4.5 flex items-center justify-center rounded-none',
                             today ? 'bg-primary text-primary-foreground font-bold' : 'text-muted-foreground'
                           )}
                         >
                           {format(day, 'd')}
                         </span>
                         {dayPosts.length > 0 && (
-                          <span className="text-[9px] font-mono text-muted-foreground font-medium">
+                          <span className="text-[9px] font-mono text-muted-foreground font-medium tabular-nums">
                             {dayPosts.length} post{dayPosts.length > 1 ? 's' : ''}
                           </span>
                         )}
@@ -464,12 +519,21 @@ export function CalendarView({ posts, onPostClick, onCreatePost }: CalendarViewP
                           return (
                             <div
                               key={post.id}
+                              role="button"
+                              tabIndex={0}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setInspectingPost(post);
                               }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  setInspectingPost(post);
+                                }
+                              }}
                               className={cn(
-                                'px-1 py-0.5 rounded-none text-[9px] font-mono font-medium truncate cursor-pointer hover:shadow-[2px_2px_0_0_var(--border)] border border-border bg-card border-l-[2px]',
+                                'px-1 py-0.5 rounded-none text-[9px] font-mono font-medium truncate cursor-pointer hover:shadow-[2px_2px_0_0_var(--border)] border border-border bg-card border-l-[2px] focus-visible:outline-2 focus-visible:outline-accent',
                                 config.borderAccent
                               )}
                             >
@@ -495,50 +559,74 @@ export function CalendarView({ posts, onPostClick, onCreatePost }: CalendarViewP
           <div className="flex-1 min-h-0 p-4 overflow-y-auto space-y-3 no-scrollbar">
             <div className="flex items-center justify-between border-b border-border/80 pb-3">
                 <h3 className="text-base font-semibold">Publishing Schedule Queue</h3>
-                <span className="text-xs font-mono text-muted-foreground">{agendaPosts.length} total posts</span>
+                <span className="text-xs font-mono text-muted-foreground tabular-nums">{agendaPosts.length} total posts</span>
               </div>
 
               <div className="space-y-2.5">
-                {agendaPosts.map((post) => {
-                  const config = PLATFORM_CONFIG[post.platform];
-                  const postDate = post.publishedAt || post.scheduledAt || post.updatedAt;
+                {agendaPosts.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center py-14 px-4 border-2 border-dashed border-border bg-surface/40 text-center">
+                    <CalendarDays className="h-8 w-8 text-muted-foreground mb-2.5" />
+                    <h4 className="font-sans text-sm font-bold text-foreground mb-1">
+                      Your publishing queue is empty
+                    </h4>
+                    <p className="font-mono text-xs text-muted-foreground mb-4 max-w-xs">
+                      Create and schedule posts to see them lined up here.
+                    </p>
+                    <Button size="sm" onClick={() => onCreatePost(new Date())}>
+                      <Plus className="h-3.5 w-3.5 mr-1.5" />
+                      Create Post
+                    </Button>
+                  </div>
+                ) : (
+                  agendaPosts.map((post) => {
+                    const config = PLATFORM_CONFIG[post.platform];
+                    const postDate = post.publishedAt || post.scheduledAt || post.updatedAt;
 
-                  return (
-                    <div
-                      key={post.id}
-                      onClick={() => setInspectingPost(post)}
-                      className={cn(
-                        'p-3.5 rounded-none border border-border bg-card hover:shadow-[4px_4px_0_0_var(--border)] cursor-pointer transition-all duration-100 border-l-[4px] flex items-center justify-between gap-4',
-                        config.borderAccent
-                      )}
-                    >
-                      <div className="space-y-1 min-w-0">
-                        <div className="flex items-center gap-2">
-                          <Badge variant="outline" className={cn('text-xs font-mono font-semibold px-2 py-0.5 rounded-none border', config.pillClass)}>
-                            {config.icon}
-                            <span className="ml-1">{post.platform}</span>
-                          </Badge>
-                          <Badge className={cn('text-xs font-mono font-medium rounded-none border', STATUS_BADGES[post.status].className)} variant="outline">
-                            {STATUS_BADGES[post.status].label}
-                          </Badge>
-                          <span className="text-xs font-mono text-muted-foreground flex items-center gap-1 font-medium">
-                            <Clock className="h-3 w-3" />
-                            {postDate && format(new Date(postDate), 'MMM d, yyyy • h:mm a')}
-                          </span>
+                    return (
+                      <div
+                        key={post.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => setInspectingPost(post)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setInspectingPost(post);
+                          }
+                        }}
+                        className={cn(
+                          'p-3.5 rounded-none border border-border bg-card hover:shadow-[4px_4px_0_0_var(--border)] cursor-pointer transition-all duration-100 border-l-[4px] flex items-center justify-between gap-4 focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2',
+                          config.borderAccent
+                        )}
+                      >
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex items-center gap-2">
+                            <Badge variant="outline" className={cn('text-xs font-mono font-semibold px-2 py-0.5 rounded-none border', config.pillClass)}>
+                              {config.icon}
+                              <span className="ml-1">{post.platform}</span>
+                            </Badge>
+                            <Badge className={cn('text-xs font-mono font-medium rounded-none border', STATUS_BADGES[post.status].className)} variant="outline">
+                              {STATUS_BADGES[post.status].label}
+                            </Badge>
+                            <span className="text-xs font-mono text-muted-foreground flex items-center gap-1 font-medium tabular-nums">
+                              <Clock className="h-3 w-3" />
+                              {postDate && format(new Date(postDate), 'MMM d, yyyy • h:mm a')}
+                            </span>
+                          </div>
+                          <h4 className="font-display font-bold text-sm truncate">{post.title}</h4>
+                          <p className="text-xs text-muted-foreground truncate max-w-2xl">
+                            {post.content?.caption || 'No caption'}
+                          </p>
                         </div>
-                        <h4 className="font-display font-bold text-sm truncate">{post.title}</h4>
-                        <p className="text-xs text-muted-foreground truncate max-w-2xl">
-                          {post.content?.caption || 'No caption'}
-                        </p>
-                      </div>
 
-                      <Button variant="outline" size="sm" className="shrink-0 text-xs gap-1 rounded-none border border-border">
-                        Inspect
-                        <ChevronRight className="h-4 w-4" />
-                      </Button>
-                    </div>
-                  );
-                })}
+                        <Button variant="outline" size="sm" className="shrink-0 text-xs gap-1 rounded-none border border-border">
+                          Inspect
+                          <ChevronRight className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    );
+                  })
+                )}
               </div>
             </div>
           )}

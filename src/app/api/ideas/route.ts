@@ -119,9 +119,14 @@ export async function POST(request: NextRequest) {
           hook: item.hook || '',
           angle: item.angle || '',
           keyPoints: item.keyPoints || [],
-          suggestedFormat: item.suggestedFormat || 'carousel',
+          suggestedFormat: item.suggestedFormat || (platform === 'PINTEREST' ? 'pin' : platform === 'LINKEDIN' ? 'text' : 'carousel'),
           hashtags: item.hashtags || [],
           cta: item.cta || '',
+          targetAudience: item.targetAudience || '',
+          creativeDirection: item.creativeDirection || undefined,
+          ...(Array.isArray(item.sources) && item.sources.length > 0 ? { sources: item.sources } : {}),
+          ...(typeof item.searchQuery === 'string' && item.searchQuery ? { searchQuery: item.searchQuery } : {}),
+          ...(typeof item.sourcePrompt === 'string' && item.sourcePrompt ? { sourcePrompt: item.sourcePrompt } : {}),
         };
 
         const idea = await prisma.idea.create({

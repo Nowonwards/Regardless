@@ -120,4 +120,38 @@ describe('slide-generator utility', () => {
     const jpegBuffer = await sharp(buffer).jpeg().toBuffer();
     expect(jpegBuffer.length).toBeGreaterThan(0);
   });
+
+  it('renders non-editorial dark theme slides without undefined CSS trim errors', async () => {
+    const buffer = await renderSlideImageBuffer({
+      headline: 'Meet Gemini 4 Neon',
+      take: "Faster than Carbon and engineered for precision, Neon introduces four distinct 'thinking levels.'",
+      slideNumber: 1,
+      totalSlides: 1,
+      handle: '@regardless.ai',
+      direction: {
+        theme: 'dark',
+        palette: {
+          background: '#0F0F0F',
+          surface: '#1A1A1A',
+          primaryText: '#E0E0E0',
+          secondaryText: '#888888',
+          accent: '#34A853',
+        },
+        typography: {
+          headingFont: 'Roboto',
+          bodyFont: 'Inter',
+          style: 'technical',
+        },
+        handle: '@regardless.ai',
+      },
+    });
+
+    expect(Buffer.isBuffer(buffer)).toBe(true);
+    expect(buffer.length).toBeGreaterThan(100);
+    // PNG magic bytes: 89 50 4E 47
+    expect(buffer[0]).toBe(0x89);
+    expect(buffer[1]).toBe(0x50);
+    expect(buffer[2]).toBe(0x4e);
+    expect(buffer[3]).toBe(0x47);
+  });
 });

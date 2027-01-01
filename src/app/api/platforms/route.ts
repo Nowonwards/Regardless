@@ -6,6 +6,7 @@ import {
   getPlatformConnectionStatus,
   disconnectPlatform,
   SupportedPlatform,
+  formatComposioError,
 } from '@/lib/composio';
 import { Platform, ConnectionStatus } from '@/types';
 import { getAppUrl } from '@/lib/url';
@@ -117,8 +118,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ authUrl: result.authUrl });
   } catch (error) {
     console.error('[/api/platforms POST]', error);
-    const message = error instanceof Error ? error.message : 'Failed to initiate connection';
-    return NextResponse.json({ error: message }, { status: 500 });
+    const message = formatComposioError(error);
+    return NextResponse.json({ error: message }, { status: 400 });
   }
 }
 

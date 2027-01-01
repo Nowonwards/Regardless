@@ -42,8 +42,9 @@ export async function getUserNotifications(userId: string, limit = 20) {
     });
 
     return { notifications, unreadCount };
-  } catch (error) {
-    console.error('Failed to get notifications:', error);
+  } catch (error: any) {
+    const msg = error?.message?.split('\n')?.[0] || 'Database unreachable';
+    console.warn(`[notifications] Notice: Could not query notifications (${msg}).`);
     return { notifications: [], unreadCount: 0 };
   }
 }

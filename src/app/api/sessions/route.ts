@@ -32,15 +32,83 @@ export async function GET(request: NextRequest) {
       console.warn('Failed to prune empty sessions:', cleanErr);
     }
 
-    const sessions = await prisma.chatSession.findMany({
-      where: {
-        userId,
-        messages: {
-          some: {
-            role: 'user',
-          },
+    const { searchParams } = new URL(request.url);
+    const pageParam = searchParams.get('page');
+    const search = searchParams.get('search')?.trim() || '';
+    const limit = Math.min(
+      50,
+      Math.max(1, parseInt(searchParams.get('limit') || '10', 10) || 10)
+    );
+
+    const where: Record<string, unknown> = {
+      userId,
+      messages: {
+        some: {
+          role: 'user',
         },
       },
+    };
+
+    if (search) {
+      where.OR = [
+        { title: { contains: search, mode: 'insensitive' } },
+        {
+          messages: {
+            some: {
+              content: { contains: search, mode: 'insensitive' },
+            },
+          },
+        },
+      ];
+    }
+
+    if (pageParam) {
+      const page = Math.max(1, parseInt(pageParam, 10) || 1);
+      const [total, sessions] = await Promise.all([
+        prisma.chatSession.count({ where }),
+        prisma.chatSession.findMany({
+          where,
+          skip: (page - 1) * limit,
+          take: limit,
+          orderBy: { updatedAt: 'desc' },
+          include: {
+            messages: { orderBy: { createdAt: 'asc' } },
+            ideas: true,
+          },
+        }),
+      ]);
+
+      for (const session of sessions) {
+        if (!session.title || session.title.startsWith('Session ')) {
+          const firstUserMsg = session.messages.find((m) => m.role === 'user');
+          if (firstUserMsg) {
+            const meta = (firstUserMsg.metadata as any) || {};
+            const newTitle = formatChatTitle(firstUserMsg.content, meta.searchQuery);
+            session.title = newTitle;
+            await prisma.chatSession.update({
+              where: { id: session.id },
+              data: { title: newTitle },
+            });
+          }
+        }
+      }
+
+      const totalPages = Math.max(1, Math.ceil(total / limit));
+      return NextResponse.json({
+        sessions,
+        pagination: {
+          page,
+          limit,
+          total,
+          totalPages,
+          hasNextPage: page < totalPages,
+          hasPrevPage: page > 1,
+        },
+      });
+    }
+
+    const sessions = await prisma.chatSession.findMany({
+      where,
       orderBy: { updatedAt: 'desc' },
       include: {
         messages: { orderBy: { createdAt: 'asc' } },

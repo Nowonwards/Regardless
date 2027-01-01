@@ -4,7 +4,6 @@ import {
   Bell,
   Menu,
   Search,
-  X,
   CheckCheck,
   Rocket,
   AlertTriangle,
@@ -18,9 +17,8 @@ import { SignInButton, SignUpButton, Show, UserButton } from '@clerk/nextjs';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { Input } from '@/components/ui/input';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import { cn } from '@/lib/utils';
+import { useCommandPalette } from '@/components/command-palette/use-command-palette';
 
 interface NotificationItem {
   id: string;
@@ -53,38 +51,80 @@ function formatTimeAgo(dateString: string): string {
 
 export function Header({ onMenuClick, sidebarCollapsed }: HeaderProps) {
   const router = useRouter();
-  const [searchOpen, setSearchOpen] = useState(false);
-  const searchInputRef = useRef<HTMLInputElement>(null);
+  const { open: openPalette, setTriggerRef } = useCommandPalette();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const [mounted, setMounted] = useState(false);
+  const [isMac, setIsMac] = useState(true);
+
+  useEffect(() => {
+    setMounted(true);
+    if (typeof window !== 'undefined') {
+      const platform = (navigator as any)?.userAgentData?.platform || navigator?.platform || '';
+      setIsMac(/Mac|iPhone|iPod|iPad/i.test(platform));
+    }
+    setTriggerRef(triggerRef);
+  }, [setTriggerRef]);
 
   // Notification state
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState<number>(0);
   const [popoverOpen, setPopoverOpen] = useState(false);
 
-  const fetchNotifications = async () => {
+  const fetchNotifications = async (signal?: AbortSignal): Promise<boolean> => {
     try {
-      const res = await fetch('/api/notifications');
+      const res = await fetch('/api/notifications', { signal });
       if (res.ok) {
         const data = await res.json();
         setNotifications(data.notifications || []);
         setUnreadCount(data.unreadCount || 0);
+        return true;
       }
-    } catch (err) {
+      return false;
+    } catch (err: any) {
+      if (err?.name === 'AbortError') return true;
       console.error('Failed to fetch notifications:', err);
+      return false;
     }
   };
 
   useEffect(() => {
-    fetchNotifications();
-    const interval = setInterval(fetchNotifications, 15000);
-    return () => clearInterval(interval);
-  }, []);
+    const controller = new AbortController();
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    let failureCount = 0;
 
-  useEffect(() => {
-    if (searchOpen && searchInputRef.current) {
-      searchInputRef.current.focus();
-    }
-  }, [searchOpen]);
+    const scheduleNext = (delayMs: number) => {
+      if (timerId) clearTimeout(timerId);
+      timerId = setTimeout(async () => {
+        if (controller.signal.aborted) return;
+        if (document.visibilityState !== 'visible') {
+          scheduleNext(15000);
+          return;
+        }
+        const ok = await fetchNotifications(controller.signal);
+        failureCount = ok ? 0 : Math.min(failureCount + 1, 4);
+        const nextDelay = Math.min(15000 * Math.pow(2, failureCount), 120000);
+        scheduleNext(nextDelay);
+      }, delayMs);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        fetchNotifications(controller.signal).then((ok) => {
+          failureCount = ok ? 0 : Math.min(failureCount + 1, 4);
+        });
+      }
+    };
+
+    fetchNotifications(controller.signal);
+    scheduleNext(15000);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      controller.abort();
+      if (timerId) clearTimeout(timerId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, []);
 
   const handleMarkAsRead = async (id: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
@@ -168,65 +208,33 @@ export function Header({ onMenuClick, sidebarCollapsed }: HeaderProps) {
       )}
     >
       <div className="flex items-center justify-between h-full px-4 sm:px-6 gap-3">
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-3 flex-1 max-w-[380px]">
           <Button
             variant="ghost"
             size="icon"
             onClick={onMenuClick}
-            className="lg:hidden rounded-none border border-border bg-card"
+            className="lg:hidden rounded-none border border-border bg-card shrink-0"
             aria-label="Open navigation menu"
           >
             <Menu className="h-5 w-5" aria-hidden="true" />
           </Button>
 
-          <div className="relative hidden sm:block">
-            <button
-              type="button"
-              onClick={() => setSearchOpen(true)}
-              className="flex h-9.5 w-72 max-w-full items-center gap-2.5 rounded-none border border-border bg-card px-3 text-xs font-mono text-muted-foreground transition-none hover:border-accent hover:text-foreground whitespace-nowrap overflow-hidden"
-              aria-label="Search (press / to focus)"
-            >
-              <Search className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-              <span className="truncate flex-1 text-left min-w-0">Search drafts, ideas, posts</span>
-              <kbd className="shrink-0 inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground bg-muted border border-border rounded-none ml-auto">
-                <span className="text-[11px]">⌘</span>
-                <span>K</span>
-              </kbd>
-            </button>
-          </div>
-
-          {searchOpen && (
-            <div className="absolute left-3 right-3 top-full z-50 mt-1 rounded-none border border-border bg-card p-2 sm:left-4 sm:right-auto sm:w-96 shadow-[4px_4px_0_0_var(--border)] animate-in slide-in-from-top-2 duration-100">
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" aria-hidden="true" />
-                <Input
-                  ref={searchInputRef}
-                  placeholder="Search drafts, ideas, posts"
-                  className="w-full pl-10 pr-8 h-9 text-xs font-mono truncate whitespace-nowrap"
-                  autoFocus
-                  onKeyDown={(e) => e.key === 'Escape' && setSearchOpen(false)}
-                  onBlur={(e) => {
-                    if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-                      setSearchOpen(false);
-                    }
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={() => setSearchOpen(false)}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-muted-foreground hover:text-foreground"
-                  aria-label="Close search"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-              <div className="pt-2 border-t border-border mt-2">
-                <p className="px-2 text-xs font-mono text-muted-foreground">
-                  Press <kbd className="px-1.5 py-0.5 text-[10px] font-mono bg-muted border border-border rounded-none">Esc</kbd> to exit
-                </p>
-              </div>
-            </div>
-          )}
+          <button
+            ref={triggerRef}
+            type="button"
+            onClick={openPalette}
+            aria-label="Search"
+            aria-keyshortcuts="Meta+K Control+K"
+            className="flex h-[38px] w-full max-w-[380px] items-center gap-2 border-2 border-border bg-card px-2.5 py-1.5 text-xs text-muted-foreground transition-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2 overflow-hidden max-[760px]:w-[38px] max-[760px]:h-[38px] max-[760px]:p-0 max-[760px]:justify-center shrink-0 cursor-pointer"
+          >
+            <Search className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <span className="truncate flex-1 text-left min-w-0 font-sans max-[760px]:hidden">
+              Search drafts, ideas, posts
+            </span>
+            <kbd className="shrink-0 font-mono text-[11px] border-[1.5px] border-border px-1.5 py-0 text-foreground ml-auto max-[760px]:hidden">
+              {mounted ? (isMac ? '⌘K' : 'Ctrl K') : '⌘K'}
+            </kbd>
+          </button>
         </div>
 
         <div className="flex items-center gap-3 ml-auto">
@@ -247,8 +255,11 @@ export function Header({ onMenuClick, sidebarCollapsed }: HeaderProps) {
                 )}
               </Button>
             </PopoverTrigger>
-            <PopoverContent className="w-88 sm:w-96 p-0 rounded-none border border-border bg-card shadow-[6px_6px_0_0_var(--border)]" align="end">
-              <div className="p-3.5 border-b border-border flex items-center justify-between bg-card">
+            <PopoverContent
+              className="w-80 sm:w-96 max-w-[calc(100vw-2rem)] max-h-[min(460px,calc(100vh-5rem))] flex flex-col overflow-hidden p-0 rounded-none border border-border bg-card shadow-[6px_6px_0_0_var(--border)]"
+              align="end"
+            >
+              <div className="shrink-0 p-3.5 border-b border-border flex items-center justify-between gap-2 bg-card">
                 <div className="flex items-center gap-2">
                   <span className="font-extrabold text-sm uppercase font-mono tracking-wider">Notifications</span>
                   {unreadCount > 0 && (
@@ -270,7 +281,10 @@ export function Header({ onMenuClick, sidebarCollapsed }: HeaderProps) {
                 )}
               </div>
 
-              <ScrollArea className="max-h-[380px] divide-y-2 divide-border">
+              <div
+                data-testid="notifications-scroll-container"
+                className="flex-1 min-h-0 max-h-[380px] overflow-y-auto overflow-x-hidden overscroll-contain"
+              >
                 {notifications.length === 0 ? (
                   <div className="p-8 text-center space-y-2">
                     <div className="mx-auto w-10 h-10 rounded-none border border-border bg-muted flex items-center justify-center text-muted-foreground">
@@ -282,29 +296,29 @@ export function Header({ onMenuClick, sidebarCollapsed }: HeaderProps) {
                     </p>
                   </div>
                 ) : (
-                  <div className="divide-y-2 divide-border">
+                  <div className="divide-y divide-border">
                     {notifications.map((item) => (
                       <div
                         key={item.id}
                         onClick={() => handleNotificationClick(item)}
                         className={cn(
-                          'p-3.5 flex items-start gap-3 cursor-pointer hover:bg-muted relative group transition-none',
+                          'p-3.5 flex items-start gap-3 w-full min-w-0 cursor-pointer hover:bg-muted relative group transition-none',
                           !item.read && 'bg-muted/40'
                         )}
                       >
                         {getNotificationIcon(item.type)}
 
                         <div className="flex-1 min-w-0 space-y-1">
-                          <div className="flex items-center justify-between gap-1">
-                            <p className={cn('text-xs line-clamp-1', !item.read ? 'font-bold text-foreground font-sans' : 'font-medium text-foreground/80 font-sans')}>
+                          <div className="flex items-start justify-between gap-2 min-w-0">
+                            <p className={cn('text-xs line-clamp-1 min-w-0 flex-1 break-words', !item.read ? 'font-bold text-foreground font-sans' : 'font-medium text-foreground/80 font-sans')}>
                               {item.title}
                             </p>
-                            <span className="text-[10px] font-mono text-muted-foreground shrink-0 font-medium">
+                            <span className="text-[10px] font-mono text-muted-foreground shrink-0 whitespace-nowrap font-medium">
                               {formatTimeAgo(item.createdAt)}
                             </span>
                           </div>
 
-                          <p className="text-[11px] text-muted-foreground line-clamp-2 leading-relaxed">
+                          <p className="text-[11px] text-muted-foreground line-clamp-2 leading-relaxed break-words">
                             {item.message}
                           </p>
 
@@ -324,7 +338,8 @@ export function Header({ onMenuClick, sidebarCollapsed }: HeaderProps) {
                               type="button"
                               onClick={(e) => handleMarkAsRead(item.id, e)}
                               title="Mark as read"
-                              className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-foreground p-0.5 rounded-none"
+                              aria-label="Mark notification as read"
+                              className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-muted-foreground hover:text-foreground p-0.5 rounded-none"
                             >
                               <Check className="h-3 w-3" />
                             </button>
@@ -334,7 +349,7 @@ export function Header({ onMenuClick, sidebarCollapsed }: HeaderProps) {
                     ))}
                   </div>
                 )}
-              </ScrollArea>
+              </div>
             </PopoverContent>
           </Popover>
 

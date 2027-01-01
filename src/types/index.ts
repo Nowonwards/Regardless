@@ -1,3 +1,27 @@
+import type {
+  CreativeDirection,
+  CreativeTheme,
+  CreativeVisualMode,
+  CreativePalette,
+  CreativeTypography,
+  CreativeMood,
+  CreativeMotif,
+  AudioMood,
+  SlideLayoutArchetype,
+} from '@/lib/creative-direction';
+
+export type {
+  CreativeDirection,
+  CreativeTheme,
+  CreativeVisualMode,
+  CreativePalette,
+  CreativeTypography,
+  CreativeMood,
+  CreativeMotif,
+  AudioMood,
+  SlideLayoutArchetype,
+};
+
 export type Platform = 'INSTAGRAM' | 'PINTEREST' | 'LINKEDIN';
 
 export type PostStatus =
@@ -45,10 +69,62 @@ export const PLATFORM_CONFIGS: Record<Platform, PlatformConfig> = {
     color: 'hsl(var(--linkedin))',
     lightColor: 'hsl(var(--linkedin-light))',
     icon: 'linkedin',
-    maxSlides: 1,
-    formats: ['single-image', 'text'],
+    maxSlides: 10,
+    formats: ['text', 'single-image', 'carousel'],
   },
 };
+
+export interface GroundingSource {
+  title: string;
+  url: string;
+  content: string;
+  score?: number;
+  publishedDate?: string;
+}
+
+export type ClaimStatus = 'VERIFIED' | 'UNSUPPORTED' | 'CONTRADICTED';
+export type CritiqueVerdict = 'PASS' | 'NEEDS_REVISION' | 'HIGH_RISK';
+
+export interface CritiqueClaim {
+  claim: string;
+  location: string;
+  status: ClaimStatus;
+  sourceUrl?: string | null;
+  note: string;
+}
+
+export interface CritiqueIssue {
+  severity: 'high' | 'medium' | 'low';
+  category: 'accuracy' | 'relevance' | 'grounding' | 'platform_fit';
+  location: string;
+  message: string;
+  suggestion: string;
+}
+
+export interface PostCritique {
+  overallScore: number;
+  factualAccuracy: number;
+  promptRelevance: number;
+  sourceGrounding: number;
+  platformFit: number;
+  verdict: CritiqueVerdict;
+  summary: string;
+  dimensionReasons?: {
+    factualAccuracy?: string;
+    promptRelevance?: string;
+    sourceGrounding?: string;
+    platformFit?: string;
+  };
+  claims: CritiqueClaim[];
+  issues: CritiqueIssue[];
+  verifiedSources: GroundingSource[];
+  extraVerificationQueries?: string[];
+  autoRevised?: boolean;
+  incomplete?: boolean;
+  incompleteReason?: string;
+  lastFixSummary?: string[];
+  checkedAt: string;
+}
 
 export interface IdeaContent {
   id: string;
@@ -61,6 +137,11 @@ export interface IdeaContent {
   suggestedFormat: PostFormat;
   hashtags: string[];
   cta?: string;
+  targetAudience?: string;
+  creativeDirection?: CreativeDirection;
+  sources?: GroundingSource[];
+  searchQuery?: string;
+  sourcePrompt?: string;
   createdAt?: string | Date;
   sessionId?: string | null;
   sessionTitle?: string | null;
@@ -68,6 +149,69 @@ export interface IdeaContent {
   isPublished?: boolean;
   isScheduled?: boolean;
   hasDraft?: boolean;
+}
+
+export type ReelVisualType =
+  | 'architecture_diagram'
+  | 'terminal'
+  | 'stat_card'
+  | 'timeline'
+  | 'comparison'
+  | 'typography'
+  | 'bento_grid'
+  | 'keynote_hero';
+
+export interface ReelBeat {
+  id: string;
+  narration: string;
+  onscreen_text: string;
+  visual_type: ReelVisualType;
+  broll_keywords: string[];
+  source_url?: string | null;
+}
+
+export interface ReelTimelineWord {
+  w: string;
+  startSec: number;
+  endSec: number;
+}
+
+export interface ReelTimelineBeat {
+  id: string;
+  narration: string;
+  onscreen_text: string;
+  visual_type: ReelVisualType;
+  startSec: number;
+  endSec: number;
+  audioDurationSec: number;
+  sceneStartFrame: number;
+  sceneDurationFrames: number;
+  words: ReelTimelineWord[];
+}
+
+export interface ReelTimeline {
+  fps: number;
+  leadInSec: number;
+  tailSec: number;
+  totalSec: number;
+  totalFrames: number;
+  beats: ReelTimelineBeat[];
+}
+
+export interface ReelQaReport {
+  passed: boolean;
+  checkedAt: string;
+  videoDurationSec: number;
+  audioDurationSec: number;
+  avDeltaMs: number;
+  maxFreezeSec: number;
+  freezeEvents: number;
+  silenceCount: number;
+  integratedLufs: number | null;
+  truePeakDb: number | null;
+  sceneCutMaxErrorFrames: number;
+  failures: string[];
+  rawSummary?: string;
 }
 
 export interface ReelScene {
@@ -78,6 +222,8 @@ export interface ReelScene {
   spokenNarration: string;
   onScreenText: string;
   takeaway: string;
+  visualType?: ReelVisualType;
+  visualPayload?: Record<string, unknown>;
 }
 
 export interface ReelData {
@@ -85,7 +231,73 @@ export interface ReelData {
   videoUrl?: string;
   localFilePath?: string;
   scenes: ReelScene[];
+  beats?: ReelBeat[];
+  timeline?: ReelTimeline;
+  timelineUrl?: string;
+  qaReport?: ReelQaReport;
   scriptOverview?: string;
+}
+
+export type AssetGenerationStatus = 'queued' | 'rendering' | 'ready' | 'failed';
+
+export interface AssetState {
+  status: AssetGenerationStatus;
+  error?: string;
+  updatedAt?: string;
+}
+
+export interface PostAssetStatus {
+  slides?: Record<string, AssetState>;
+  reel?: AssetState;
+}
+
+export interface PostAnalytics {
+  views: number | null;
+  impressions: number | null;
+  reach: number | null;
+  likes: number | null;
+  comments: number | null;
+  shares: number | null;
+  saves: number | null;
+  clicks: number | null;
+  outboundClicks: number | null;
+  engagementRate: number | null;
+  platformPostId: string | null;
+  platformUrl: string | null;
+  fetchedAt: string;
+  source: 'live' | 'partial' | 'unavailable';
+  note?: string;
+}
+
+export interface PlatformAnalyticsBreakdown {
+  platform: Platform;
+  publishedCount: number;
+  trackedCount: number;
+  views: number;
+  likes: number;
+  comments: number;
+  shares: number;
+  saves: number;
+  clicks: number;
+  outboundClicks: number;
+}
+
+export interface AnalyticsSummary {
+  totalPublished: number;
+  trackedPosts: number;
+  totals: {
+    views: number;
+    impressions: number;
+    reach: number;
+    likes: number;
+    comments: number;
+    shares: number;
+    saves: number;
+    clicks: number;
+    outboundClicks: number;
+  };
+  byPlatform: Record<Platform, PlatformAnalyticsBreakdown>;
+  lastSyncedAt: string | null;
 }
 
 export interface PostContent {
@@ -95,6 +307,30 @@ export interface PostContent {
   altTexts: string[];
   format: PostFormat;
   reel?: ReelData;
+  creativeDirection?: CreativeDirection;
+  assetStatus?: PostAssetStatus;
+  sources?: GroundingSource[];
+  sourcePrompt?: string;
+  critique?: PostCritique;
+  destinationUrl?: string;
+  boardId?: string;
+  boardName?: string;
+  affiliateDisclosure?: boolean;
+  analytics?: PostAnalytics;
+}
+
+export interface PinterestBoard {
+  id: string;
+  name: string;
+  description?: string;
+  privacy?: string;
+  pinCount?: number;
+}
+
+export interface SlideBentoItem {
+  label: string;
+  value: string;
+  detail?: string;
 }
 
 export interface Slide {
@@ -107,6 +343,11 @@ export interface Slide {
   body?: string;
   altText?: string;
   order: number;
+  layout?: SlideLayoutArchetype;
+  kicker?: string;
+  metricValue?: string;
+  metricLabel?: string;
+  bentoItems?: SlideBentoItem[];
 }
 
 export interface ChatMessage {

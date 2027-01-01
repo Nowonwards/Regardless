@@ -31,6 +31,26 @@
     --ring: #1F3DFF;
     --radius: 0px;
 
+    /* Sidebar Semantic Tokens */
+    --sidebar: #0B0B0C;
+    --sidebar-surface: #151517;
+    --sidebar-foreground: #F4F1EA;
+    --sidebar-muted: #A9A9AE;
+    --sidebar-border: #333338;
+    --sidebar-active-shadow: #F4F1EA;
+
+    /* Prototype Reference Tokens */
+    --bg: #F4F1EA;
+    --fg: #0B0B0C;
+    --bd: #0B0B0C;
+    --pri: #FF4B1F;
+    --acc: #1F3DFF;
+    --hi: #FFE600;
+    --mut: #E7E2D6;
+    --dim: #55555B;
+    --ok: #0A7A3B;
+    --bad: #D00000;
+
     /* Status Solid Fills */
     --status-drafted: #E7E2D6;
     --status-drafted-fg: #4A4A4F;
@@ -73,6 +93,26 @@
     --input: #F4F1EA;
     --ring: #1F3DFF;
     --radius: 0px;
+
+    /* Sidebar Semantic Tokens */
+    --sidebar: #0B0B0C;
+    --sidebar-surface: #151517;
+    --sidebar-foreground: #F4F1EA;
+    --sidebar-muted: #9B9BA3;
+    --sidebar-border: #333338;
+    --sidebar-active-shadow: #F4F1EA;
+
+    /* Prototype Reference Tokens */
+    --bg: #0B0B0C;
+    --fg: #F4F1EA;
+    --bd: #F4F1EA;
+    --pri: #FF4B1F;
+    --acc: #1F3DFF;
+    --hi: #FFE600;
+    --mut: #232326;
+    --dim: #A9A9AE;
+    --ok: #3DDC84;
+    --bad: #FF5A4F;
 
     /* Status Solid Fills */
     --status-drafted: #1E1E22;
@@ -160,9 +200,15 @@
 }
 
 /* Status Badges */
-.badge-drafted {
-  background-color: var(--status-drafted);
-  color: var(--status-drafted-fg);
+.badge-idea,
+.badge-selected,
+.badge-drafted,
+.badge-in_revision,
+.badge-revision,
+.badge-approved,
+.badge-scheduled,
+.badge-posted,
+.badge-failed {
   border: 1px solid var(--border);
   font-family: var(--font-mono), monospace;
   text-transform: uppercase;
@@ -170,67 +216,50 @@
   font-weight: 700;
   letter-spacing: 0.05em;
   border-radius: 0px !important;
+}
+
+.badge-idea,
+.badge-selected,
+.badge-drafted {
+  background-color: var(--status-drafted);
+  color: var(--status-drafted-fg);
 }
 
 .badge-in_revision,
 .badge-revision {
   background-color: var(--status-revision);
   color: var(--status-revision-fg);
-  border: 1px solid var(--border);
-  font-family: var(--font-mono), monospace;
-  text-transform: uppercase;
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  border-radius: 0px !important;
 }
 
 .badge-approved {
   background-color: var(--status-approved);
   color: var(--status-approved-fg);
-  border: 1px solid var(--border);
-  font-family: var(--font-mono), monospace;
-  text-transform: uppercase;
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  border-radius: 0px !important;
 }
 
 .badge-scheduled {
   background-color: var(--status-scheduled);
   color: var(--status-scheduled-fg);
-  border: 1px solid var(--border);
-  font-family: var(--font-mono), monospace;
-  text-transform: uppercase;
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  border-radius: 0px !important;
 }
 
 .badge-posted {
   background-color: var(--status-posted);
   color: var(--status-posted-fg);
-  border: 1px solid var(--border);
-  font-family: var(--font-mono), monospace;
-  text-transform: uppercase;
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  border-radius: 0px !important;
 }
 
 .badge-failed {
   background-color: var(--status-failed);
   color: var(--status-failed-fg);
-  border: 1px solid var(--border);
-  font-family: var(--font-mono), monospace;
-  text-transform: uppercase;
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  border-radius: 0px !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* Platform Badges */
@@ -349,4 +378,34 @@
   font-family: var(--font-mono), monospace !important;
   font-weight: 700 !important;
   text-transform: uppercase !important;
+}
+
+/* Chat Composer Textarea: Suppress inner focus outline so container :focus-within handles focus shadow */
+.composer-textarea,
+.composer-textarea:focus,
+.composer-textarea:focus-visible {
+  outline: none !important;
+  outline-offset: 0 !important;
+  box-shadow: none !important;
+}
+
+/* Recent chats custom thin & square scrollbar */
+.recent-chats-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--bd) var(--mut);
+}
+
+.recent-chats-scroll::-webkit-scrollbar {
+  width: 10px;
+}
+
+.recent-chats-scroll::-webkit-scrollbar-track {
+  background: var(--mut);
+  border-left: 2px solid var(--bd);
+  border-radius: 0;
+}
+
+.recent-chats-scroll::-webkit-scrollbar-thumb {
+  background: var(--bd);
+  border-radius: 0;
 }

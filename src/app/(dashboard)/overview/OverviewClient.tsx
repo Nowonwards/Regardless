@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useTransition } from 'react';
+import React, { useState, useTransition } from 'react';
 import Link from 'next/link';
 import { format, addDays, isSameDay, formatDistanceToNow } from 'date-fns';
+import { useToast } from '@/hooks/use-toast';
 import { publishNowAction, retryPostAction } from './actions';
 import styles from './overview.module.css';
 
@@ -64,13 +65,29 @@ export function OverviewClient({
   queuePosts,
 }: OverviewClientProps) {
   const [isPending, startTransition] = useTransition();
+  const [weekPlatformFilter, setWeekPlatformFilter] = useState<'ALL' | 'INSTAGRAM' | 'LINKEDIN' | 'PINTEREST'>('ALL');
+  const { toast } = useToast();
 
   const handlePublishNow = (postId: string) => {
     startTransition(async () => {
       try {
-        await publishNowAction(postId);
+        const res = await publishNowAction(postId);
+        if (res?.success) {
+          toast({ title: 'Post published', description: 'Your post is now live.' });
+        } else {
+          toast({
+            title: 'Publish failed',
+            description: 'Could not publish this post. Check platform connections and try again.',
+            variant: 'destructive',
+          });
+        }
       } catch (err) {
         console.error('Failed to publish now:', err);
+        toast({
+          title: 'Publish error',
+          description: 'An unexpected error occurred while publishing.',
+          variant: 'destructive',
+        });
       }
     });
   };
@@ -78,9 +95,23 @@ export function OverviewClient({
   const handleRetry = (postId: string) => {
     startTransition(async () => {
       try {
-        await retryPostAction(postId);
+        const res = await retryPostAction(postId);
+        if (res?.success) {
+          toast({ title: 'Retry succeeded', description: 'The post has been published.' });
+        } else {
+          toast({
+            title: 'Retry failed',
+            description: 'Reconnect the platform in Settings and try again.',
+            variant: 'destructive',
+          });
+        }
       } catch (err) {
         console.error('Failed to retry post:', err);
+        toast({
+          title: 'Retry error',
+          description: 'An unexpected error occurred while retrying.',
+          variant: 'destructive',
+        });
       }
     });
   };
@@ -138,6 +169,13 @@ export function OverviewClient({
   const today = new Date();
   const days = Array.from({ length: 7 }, (_, i) => addDays(today, i));
   const weekRangeText = `${format(today, 'MMM d')} to ${format(days[6], 'MMM d')}`;
+  const availableWeekPlatforms = (['INSTAGRAM', 'LINKEDIN', 'PINTEREST'] as const).filter(
+    (plat) => weekPosts.some((p) => p.platform === plat)
+  );
+  const filteredWeekPosts =
+    weekPlatformFilter === 'ALL'
+      ? weekPosts
+      : weekPosts.filter((p) => p.platform === weekPlatformFilter);
 
   // Next Post date formatting
   let nextDateLine = '';
@@ -273,14 +311,48 @@ export function OverviewClient({
 
         {/* 3. Next 7 Days */}
         <section className={`${styles.box} ${styles.c12}`}>
-          <p className={styles.lbl}>
-            <span>Next 7 days</span>
-            <span>{weekRangeText}</span>
-          </p>
+          <div className={styles.weekHeader}>
+            <div className={styles.weekHeaderTitle}>
+              <span>Next 7 days</span>
+              <span>{weekRangeText}</span>
+            </div>
+            <div className={styles.weekToolbar}>
+              {availableWeekPlatforms.length > 0 && (
+                <div className={styles.weekFilters} role="group" aria-label="Filter upcoming posts by platform">
+                  <button
+                    type="button"
+                    aria-pressed={weekPlatformFilter === 'ALL'}
+                    onClick={() => setWeekPlatformFilter('ALL')}
+                    className={`${styles.weekFilterBtn} ${weekPlatformFilter === 'ALL' ? styles.weekFilterBtnActive : ''}`}
+                  >
+                    All ({weekPosts.length})
+                  </button>
+                  {availableWeekPlatforms.map((plat) => {
+                    const count = weekPosts.filter((p) => p.platform === plat).length;
+                    return (
+                      <button
+                        key={plat}
+                        type="button"
+                        aria-pressed={weekPlatformFilter === plat}
+                        onClick={() => setWeekPlatformFilter(plat)}
+                        className={`${styles.weekFilterBtn} ${weekPlatformFilter === plat ? styles.weekFilterBtnActive : ''}`}
+                      >
+                        {PLATFORM_SHORT[plat] || plat} ({count})
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <Link href="/calendar" className={styles.weekCalLink}>
+                Open calendar →
+              </Link>
+            </div>
+          </div>
+
           <div className={styles.week}>
             {days.map((day, i) => {
               const isToday = i === 0;
-              const dayMatches = weekPosts.filter(
+              const dayMatches = filteredWeekPosts.filter(
                 (p) => p.scheduledAt && isSameDay(new Date(p.scheduledAt), day)
               );
 
@@ -289,32 +361,46 @@ export function OverviewClient({
                   key={day.toISOString()}
                   className={`${styles.day} ${isToday ? styles.dayToday : ''}`}
                 >
-                  <h4>
-                    {format(day, 'EEE d')}
-                    {isToday ? ' · today' : ''}
-                  </h4>
-                  {dayMatches.map((p) => {
-                    const time = p.scheduledAt ? format(new Date(p.scheduledAt), 'HH:mm') : '';
-                    const statusClass =
-                      p.status === 'SCHEDULED'
-                        ? styles.sS
-                        : p.status === 'APPROVED'
-                        ? styles.sA
-                        : styles.sD;
+                  <div className={styles.dayHead}>
+                    <h4>
+                      {format(day, 'EEE d')}
+                      {isToday ? ' · today' : ''}
+                    </h4>
+                    <span
+                      className={`${styles.dayCount} ${dayMatches.length > 0 ? styles.dayCountActive : ''}`}
+                    >
+                      {dayMatches.length}
+                    </span>
+                  </div>
+                  <div className={styles.dayEvents}>
+                    {dayMatches.length === 0 ? (
+                      <span className={styles.dayEmpty}>—</span>
+                    ) : (
+                      dayMatches.map((p) => {
+                        const time = p.scheduledAt ? format(new Date(p.scheduledAt), 'HH:mm') : '';
+                        const statusClass =
+                          p.status === 'SCHEDULED'
+                            ? styles.evScheduled
+                            : p.status === 'APPROVED'
+                            ? styles.evApproved
+                            : styles.evDrafted;
 
-                    return (
-                      <Link
-                        key={p.id}
-                        className={`${styles.ev} ${statusClass}`}
-                        href={`/drafts?post=${p.id}`}
-                      >
-                        {p.title}
-                        <small>
-                          {time} · {PLATFORM_SHORT[p.platform] || p.platform}
-                        </small>
-                      </Link>
-                    );
-                  })}
+                        return (
+                          <Link
+                            key={p.id}
+                            className={`${styles.ev} ${statusClass}`}
+                            href={`/drafts?post=${p.id}`}
+                            title={p.title}
+                          >
+                            <small className={styles.evMeta}>
+                              {time} · {PLATFORM_SHORT[p.platform] || p.platform}
+                            </small>
+                            <span className={styles.evTitle}>{p.title}</span>
+                          </Link>
+                        );
+                      })
+                    )}
+                  </div>
                 </div>
               );
             })}
@@ -336,7 +422,7 @@ export function OverviewClient({
                 `The ${PLATFORM_NAME[failedPost.platform] || failedPost.platform} connection expired. Reconnect it, then retry.`}
             </p>
             <div className={styles.act} style={{ margin: 0 }}>
-              <Link className={`${styles.btn} ${styles.btnSm} ${styles.btnBlue}`} href="/settings">
+              <Link className={`${styles.btn} ${styles.btnSm} ${styles.btnBlue}`} href="/settings?tab=platforms">
                 Reconnect {PLATFORM_NAME[failedPost.platform] || failedPost.platform}
               </Link>
               <button

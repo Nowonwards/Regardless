@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useMemo } from 'react';
+import Link from 'next/link';
 import {
   Check,
   ChevronDown,
@@ -199,15 +200,21 @@ export function IdeasSelector({
   if (ideas.length === 0) {
     return (
       <TooltipProvider>
-        <Card className="h-full rounded-none border border-border" elevation="none">
-          <CardContent className="flex flex-col items-center justify-center h-full p-8 text-center">
-            <div className="p-3 bg-surface border border-border rounded-none mb-4" aria-hidden="true">
-              <Sparkles className="h-10 w-10 text-foreground dark:text-primary" />
+        <Card className="h-full rounded-none border-2 border-border" elevation="none">
+          <CardContent className="flex flex-col items-center justify-center h-full py-12 px-6 text-center">
+            <div className="p-3 bg-surface border-2 border-border rounded-none mb-4" aria-hidden="true">
+              <Sparkles className="h-8 w-8 text-primary" />
             </div>
-            <h3 className="font-display text-lg font-bold mb-2">No ideas generated yet</h3>
-            <p className="text-muted-foreground text-sm max-w-sm">
-              Start an ideation session in the chat to brainstorm data-driven post ideas.
+            <h3 className="font-sans text-lg font-bold mb-1.5 text-foreground">No ideas generated yet</h3>
+            <p className="text-muted-foreground text-sm max-w-sm mb-5">
+              Start an ideation session in Chat to brainstorm data-driven post ideas, then select them here to generate drafts.
             </p>
+            <Button asChild>
+              <Link href="/chat">
+                <Sparkles className="h-4 w-4 mr-2" />
+                Start Ideation
+              </Link>
+            </Button>
           </CardContent>
         </Card>
       </TooltipProvider>
@@ -222,7 +229,7 @@ export function IdeasSelector({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <CardTitle className="font-display text-base font-bold">Post Ideas Backlog</CardTitle>
-              <Badge variant="outline" className="text-[10px] font-mono border">
+              <Badge variant="outline" className="text-[10px] font-mono border tabular-nums">
                 {batches.length} Batch{batches.length !== 1 ? 'es' : ''} ({ideas.length} ideas)
               </Badge>
             </div>
@@ -232,9 +239,10 @@ export function IdeasSelector({
               <div className="flex items-center bg-surface border border-border p-0.5 rounded-none text-xs">
                 <button
                   type="button"
+                  aria-pressed={filterMode === 'ALL'}
                   onClick={() => setFilterMode('ALL')}
                   className={cn(
-                    'px-2.5 py-1 rounded-none transition-colors font-mono text-xs font-semibold',
+                    'px-2.5 py-1 rounded-none transition-colors font-mono text-xs font-semibold tabular-nums',
                     filterMode === 'ALL' ? 'bg-primary text-primary-foreground border border-border font-bold' : 'text-muted-foreground hover:text-foreground'
                   )}
                 >
@@ -242,9 +250,10 @@ export function IdeasSelector({
                 </button>
                 <button
                   type="button"
+                  aria-pressed={filterMode === 'AVAILABLE'}
                   onClick={() => setFilterMode('AVAILABLE')}
                   className={cn(
-                    'px-2.5 py-1 rounded-none transition-colors font-mono text-xs font-semibold',
+                    'px-2.5 py-1 rounded-none transition-colors font-mono text-xs font-semibold tabular-nums',
                     filterMode === 'AVAILABLE' ? 'bg-primary text-primary-foreground border border-border font-bold' : 'text-muted-foreground hover:text-foreground'
                   )}
                 >
@@ -253,9 +262,10 @@ export function IdeasSelector({
                 {publishedTotal > 0 && (
                   <button
                     type="button"
+                    aria-pressed={filterMode === 'PUBLISHED'}
                     onClick={() => setFilterMode('PUBLISHED')}
                     className={cn(
-                      'px-2.5 py-1 rounded-none transition-colors font-mono text-xs font-semibold',
+                      'px-2.5 py-1 rounded-none transition-colors font-mono text-xs font-semibold tabular-nums',
                       filterMode === 'PUBLISHED' ? 'bg-primary text-primary-foreground border border-border font-bold' : 'text-muted-foreground hover:text-foreground'
                     )}
                   >
@@ -267,7 +277,7 @@ export function IdeasSelector({
               <div className="h-4 w-px bg-border mx-1" />
 
               {/* Selection Summary & Toggles */}
-              <Badge variant="outline" className="text-xs gap-1 font-medium font-mono border">
+              <Badge variant="outline" className="text-xs gap-1 font-medium font-mono border tabular-nums">
                 <CheckCircle2 className="h-3 w-3 text-foreground dark:text-primary" />
                 {selectedIds.length} selected
               </Badge>
