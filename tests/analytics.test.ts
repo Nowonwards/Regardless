@@ -23,8 +23,10 @@ jest.mock('@/lib/prisma', () => ({
 
 import { fetchPlatformPostAnalytics, parsePinterestMetricsObject } from '@/lib/composio';
 import {
+  ANALYTICS_CACHE_TTL_MS,
   computeAnalyticsSummary,
   extractPublishReference,
+  isAnalyticsCacheFresh,
   syncSinglePostAnalytics,
   syncUserAnalytics,
 } from '@/lib/analytics';
@@ -498,5 +500,271 @@ describe('Cross-platform post analytics', () => {
     expect(result.summary.totals.outboundClicks).toBe(7);
     expect(result.posts).toHaveLength(1);
     expect(mockPostFindFirst.mock.calls[0][0].where.id).toBe('p-unsynced');
+  });
+
+  it('uses a 1-day (24h) analytics cache TTL in isAnalyticsCacheFresh and syncSinglePostAnalytics', async () => {
+    expect(ANALYTICS_CACHE_TTL_MS).toBe(24 * 60 * 60 * 1000);
+
+    const nowMs = Date.parse('2027-01-02T12:00:00.000Z');
+    const twoHoursAgo = new Date(nowMs - 2 * 60 * 60 * 1000).toISOString();
+    const justUnderOneDay = new Date(nowMs - (24 * 60 * 60 * 1000 - 60 * 1000)).toISOString();
+    const justOverOneDay = new Date(nowMs - (24 * 60 * 60 * 1000 + 60 * 1000)).toISOString();
+
+    expect(isAnalyticsCacheFresh(null, nowMs)).toBe(false);
+    expect(isAnalyticsCacheFresh({ fetchedAt: undefined }, nowMs)).toBe(false);
+    expect(isAnalyticsCacheFresh({ fetchedAt: twoHoursAgo }, nowMs)).toBe(true);
+    expect(isAnalyticsCacheFresh({ fetchedAt: justUnderOneDay }, nowMs)).toBe(true);
+    expect(isAnalyticsCacheFresh({ fetchedAt: justOverOneDay }, nowMs)).toBe(false);
+
+    const freshFetchedAt = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+    const staleFetchedAt = new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString();
+
+    mockPostFindFirst.mockResolvedValueOnce({
+      id: 'post-fresh-2h',
+      title: 'Fresh IG Post',
+      platform: 'INSTAGRAM',
+      status: 'POSTED',
+      publishedAt: new Date(),
+      content: {
+        format: 'carousel',
+        caption: 'Fresh',
+        slides: [],
+        hashtags: [],
+        altTexts: [],
+        analytics: {
+          views: 120,
+          impressions: 120,
+          reach: 100,
+          likes: 10,
+          comments: 1,
+          shares: 0,
+          saves: 2,
+          clicks: null,
+          outboundClicks: null,
+          engagementRate: 10.83,
+          platformPostId: 'ig-fresh-2h',
+          platformUrl: null,
+          fetchedAt: freshFetchedAt,
+          source: 'live',
+        },
+      },
+      publishAttempts: [{ status: 'success', response: { postId: 'ig-fresh-2h' } }],
+    });
+
+    const freshRes = await syncSinglePostAnalytics('user-1', 'post-fresh-2h', {
+      forceRefresh: false,
+    });
+    expect(freshRes?.refreshed).toBe(false);
+    expect(freshRes?.analytics?.views).toBe(120);
+    expect(mockExecute).not.toHaveBeenCalled();
+
+    mockPostFindFirst.mockResolvedValueOnce({
+      id: 'post-stale-25h',
+      title: 'Stale IG Post',
+      platform: 'INSTAGRAM',
+      status: 'POSTED',
+      publishedAt: new Date(),
+      content: {
+        format: 'carousel',
+        caption: 'Stale',
+        slides: [],
+        hashtags: [],
+        altTexts: [],
+        analytics: {
+          views: 120,
+          impressions: 120,
+          reach: 100,
+          likes: 10,
+          comments: 1,
+          shares: 0,
+          saves: 2,
+          clicks: null,
+          outboundClicks: null,
+          engagementRate: 10.83,
+          platformPostId: 'ig-stale-25h',
+          platformUrl: null,
+          fetchedAt: staleFetchedAt,
+          source: 'live',
+        },
+      },
+      publishAttempts: [{ status: 'success', response: { postId: 'ig-stale-25h' } }],
+    });
+    mockExecute
+      .mockResolvedValueOnce({ data: { like_count: 15, comments_count: 3 } })
+      .mockResolvedValueOnce({ data: { data: [{ name: 'views', values: [{ value: 250 }] }] } });
+
+    const staleRes = await syncSinglePostAnalytics('user-1', 'post-stale-25h', {
+      forceRefresh: false,
+    });
+    expect(staleRes?.refreshed).toBe(true);
+    expect(staleRes?.analytics?.views).toBe(250);
+    expect(mockPostUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it('scopes refresh to postIds with 1-day cache when forceRefresh is false and force-refreshes when true', async () => {
+    const freshFetchedAt = new Date(Date.now() - 30 * 60 * 1000).toISOString();
+    const staleFetchedAt = new Date(Date.now() - 26 * 60 * 60 * 1000).toISOString();
+
+    const freshPost = {
+      id: 'p-fresh',
+      title: 'Fresh Post',
+      platform: 'INSTAGRAM',
+      status: 'POSTED',
+      publishedAt: new Date('2026-12-30T12:00:00Z'),
+      content: {
+        format: 'carousel',
+        caption: 'Fresh',
+        slides: [],
+        hashtags: [],
+        altTexts: [],
+        analytics: {
+          views: 100,
+          impressions: 100,
+          reach: 80,
+          likes: 5,
+          comments: 1,
+          shares: 0,
+          saves: 1,
+          clicks: null,
+          outboundClicks: null,
+          engagementRate: 7,
+          platformPostId: 'ig-fresh',
+          platformUrl: null,
+          fetchedAt: freshFetchedAt,
+          source: 'live',
+        },
+      },
+      publishAttempts: [{ status: 'success', response: { postId: 'ig-fresh' } }],
+    };
+
+    const stalePost = {
+      id: 'p-stale',
+      title: 'Stale Pin',
+      platform: 'PINTEREST',
+      status: 'POSTED',
+      publishedAt: new Date('2026-12-28T12:00:00Z'),
+      content: {
+        format: 'pin',
+        caption: 'Stale',
+        slides: [],
+        hashtags: [],
+        altTexts: [],
+        analytics: {
+          views: 10,
+          impressions: 10,
+          reach: null,
+          likes: 0,
+          comments: 0,
+          shares: null,
+          saves: 1,
+          clicks: 2,
+          outboundClicks: 1,
+          engagementRate: 30,
+          platformPostId: 'pin-stale',
+          platformUrl: null,
+          fetchedAt: staleFetchedAt,
+          source: 'live',
+        },
+      },
+      publishAttempts: [{ status: 'success', response: { postId: 'pin-stale' } }],
+    };
+
+    const otherPagePost = {
+      id: 'p-other',
+      title: 'Other Page Post',
+      platform: 'PINTEREST',
+      status: 'POSTED',
+      publishedAt: new Date('2026-12-25T12:00:00Z'),
+      content: {
+        format: 'pin',
+        caption: 'Other',
+        slides: [],
+        hashtags: [],
+        altTexts: [],
+        analytics: {
+          views: 50,
+          impressions: 50,
+          reach: null,
+          likes: 0,
+          comments: 0,
+          shares: null,
+          saves: 2,
+          clicks: 3,
+          outboundClicks: 1,
+          engagementRate: 10,
+          platformPostId: 'pin-other',
+          platformUrl: null,
+          fetchedAt: staleFetchedAt,
+          source: 'live',
+        },
+      },
+      publishAttempts: [{ status: 'success', response: { postId: 'pin-other' } }],
+    };
+
+    const allPosts = [freshPost, stalePost, otherPagePost];
+    mockPostFindMany.mockResolvedValue(allPosts);
+    mockPostFindFirst.mockImplementation(async (args: { where: { id: string } }) =>
+      allPosts.find((p) => p.id === args.where.id) ?? null
+    );
+
+    // 1. Empty postIds makes zero Composio calls
+    const emptyRes = await syncUserAnalytics('user-1', {
+      refresh: true,
+      forceRefresh: false,
+      postIds: [],
+    });
+    expect(emptyRes.refreshedCount).toBe(0);
+    expect(emptyRes.posts).toEqual([]);
+    expect(mockExecute).not.toHaveBeenCalled();
+
+    // 2. All-fresh postIds makes zero Composio calls
+    const allFreshRes = await syncUserAnalytics('user-1', {
+      refresh: true,
+      forceRefresh: false,
+      postIds: ['p-fresh'],
+    });
+    expect(allFreshRes.refreshedCount).toBe(0);
+    expect(allFreshRes.posts.map((p) => p.postId)).toEqual(['p-fresh']);
+    expect(mockExecute).not.toHaveBeenCalled();
+
+    // 3. Mixed postIds with forceRefresh: false refreshes ONLY stale post and keeps untruncated summary
+    mockExecute.mockResolvedValueOnce({
+      data: {
+        analytics: {
+          all: {
+            summary_metrics: { IMPRESSION: 300, SAVE: 8, PIN_CLICK: 14, OUTBOUND_CLICK: 6 },
+          },
+        },
+      },
+    });
+    const scopedRes = await syncUserAnalytics('user-1', {
+      refresh: true,
+      forceRefresh: false,
+      postIds: ['p-fresh', 'p-stale'],
+    });
+    expect(scopedRes.refreshedCount).toBe(1);
+    expect(mockExecute).toHaveBeenCalledTimes(1);
+    expect(mockExecute).toHaveBeenCalledWith(
+      'PINTEREST_GET_PIN_ANALYTICS',
+      expect.objectContaining({ pin_id: 'pin-stale' })
+    );
+    expect(scopedRes.posts.map((p) => p.postId)).toEqual(['p-fresh', 'p-stale']);
+    // Summary includes freshPost (100) + refreshed stalePost (300) + otherPagePost (50) = 450
+    expect(scopedRes.summary.totals.views).toBe(450);
+
+    // 4. forceRefresh: true refreshes even fresh posts inside postIds
+    mockExecute.mockReset();
+    mockExecute
+      .mockResolvedValueOnce({ data: { like_count: 9, comments_count: 2 } })
+      .mockResolvedValueOnce({ data: { data: [{ name: 'views', values: [{ value: 180 }] }] } });
+
+    const forcedRes = await syncUserAnalytics('user-1', {
+      refresh: true,
+      forceRefresh: true,
+      postIds: ['p-fresh'],
+    });
+    expect(forcedRes.refreshedCount).toBe(1);
+    expect(forcedRes.posts[0].analytics?.views).toBe(180);
+    expect(forcedRes.summary.totals.views).toBe(240);
   });
 });

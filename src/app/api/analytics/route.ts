@@ -66,8 +66,10 @@ export async function POST(request: NextRequest) {
 
     const body = (await request.json().catch(() => ({}))) as {
       postId?: string;
+      postIds?: unknown;
       platform?: string;
       limit?: number;
+      forceRefresh?: unknown;
     };
 
     const postId = typeof body.postId === 'string' ? body.postId.trim() : '';
@@ -83,9 +85,22 @@ export async function POST(request: NextRequest) {
 
     const platform = parsePlatformParam(body.platform);
     const limit = typeof body.limit === 'number' ? body.limit : 50;
+    const postIds = Array.isArray(body.postIds)
+      ? Array.from(
+          new Set(
+            body.postIds
+              .filter((id): id is string => typeof id === 'string')
+              .map((id) => id.trim())
+              .filter(Boolean)
+          )
+        ).slice(0, 50)
+      : undefined;
+    const forceRefresh = typeof body.forceRefresh === 'boolean' ? body.forceRefresh : true;
     const result = await syncUserAnalytics(user.id, {
       platform,
       refresh: true,
+      forceRefresh,
+      postIds,
       limit,
     });
     return NextResponse.json(result);

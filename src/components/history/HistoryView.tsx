@@ -799,6 +799,7 @@ export function HistoryView({
               limit={pagination.limit}
               onPageChange={onPageChange!}
               onPageSizeChange={onPageSizeChange}
+              pageSizeOptions={[10, 20, 25]}
               itemLabel="posts"
             />
           </div>

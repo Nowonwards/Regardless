@@ -7,7 +7,8 @@ import { ChatHistoryView } from '@/components/history/ChatHistoryView';
 import { PaginationBar, PaginationMetadata } from '@/components/ui/pagination-bar';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { useToast } from '@/hooks/use-toast';
-import { AnalyticsSummary, Platform, PostWithRelations } from '@/types';
+import { isAnalyticsCacheFresh, MAX_REFRESH_BATCH } from '@/lib/analytics-cache';
+import { AnalyticsSummary, Platform, PostAnalytics, PostWithRelations } from '@/types';
 import { ChatSessionSummary } from '@/app/(dashboard)/chat/page';
 import { MessageSquare, FileText, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -42,7 +43,46 @@ function HistoryPageContent() {
   const [analyticsSummary, setAnalyticsSummary] = useState<AnalyticsSummary | null>(null);
   const [isSyncingAnalytics, setIsSyncingAnalytics] = useState(false);
   const [syncingPostId, setSyncingPostId] = useState<string | null>(null);
-  const autoSyncedKeyRef = useRef<Set<string>>(new Set());
+  const historyRequestSeqRef = useRef(0);
+  const inFlightSyncIdsRef = useRef<Set<string>>(new Set());
+  const activeSyncCountRef = useRef(0);
+
+  const beginSync = useCallback(() => {
+    activeSyncCountRef.current += 1;
+    setIsSyncingAnalytics(activeSyncCountRef.current > 0);
+  }, []);
+
+  const endSync = useCallback(() => {
+    activeSyncCountRef.current = Math.max(0, activeSyncCountRef.current - 1);
+    setIsSyncingAnalytics(activeSyncCountRef.current > 0);
+  }, []);
+
+  const mergeSyncedAnalytics = useCallback(
+    (syncedRecords?: Array<{ postId?: string; analytics?: PostAnalytics | null }>) => {
+      if (!Array.isArray(syncedRecords) || syncedRecords.length === 0) return;
+      const analyticsById = new Map<string, PostAnalytics>();
+      for (const rec of syncedRecords) {
+        if (rec?.postId && rec.analytics) {
+          analyticsById.set(rec.postId, rec.analytics);
+        }
+      }
+      if (analyticsById.size === 0) return;
+      setPosts((prev) =>
+        prev.map((post) => {
+          const nextAnalytics = analyticsById.get(post.id);
+          if (!nextAnalytics) return post;
+          return {
+            ...post,
+            content: {
+              ...post.content,
+              analytics: nextAnalytics,
+            },
+          };
+        })
+      );
+    },
+    []
+  );
 
   // Chat history pagination & search state
   const [sessions, setSessions] = useState<ChatSessionSummary[]>([]);
@@ -69,7 +109,55 @@ function HistoryPageContent() {
     return () => clearTimeout(t);
   }, [chatsSearch]);
 
+  const syncStalePagePosts = useCallback(
+    async (loadedPosts: PostWithRelations[]) => {
+      const staleIds = loadedPosts
+        .filter(
+          (post) =>
+            post.status === 'POSTED' &&
+            !isAnalyticsCacheFresh(post.content?.analytics) &&
+            !inFlightSyncIdsRef.current.has(post.id)
+        )
+        .map((post) => post.id)
+        .slice(0, MAX_REFRESH_BATCH);
+
+      if (staleIds.length === 0) return;
+
+      for (const id of staleIds) {
+        inFlightSyncIdsRef.current.add(id);
+      }
+      beginSync();
+
+      try {
+        const res = await fetch('/api/analytics', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            postIds: staleIds,
+            platform: platformFilter !== 'all' ? platformFilter : undefined,
+            forceRefresh: false,
+          }),
+        });
+        if (!res.ok) return;
+        const syncData = await res.json().catch(() => null);
+        if (syncData?.summary) {
+          setAnalyticsSummary(syncData.summary);
+        }
+        mergeSyncedAnalytics(syncData?.posts);
+      } catch {
+        // Quiet background sync; user can still trigger manual Sync Metrics
+      } finally {
+        for (const id of staleIds) {
+          inFlightSyncIdsRef.current.delete(id);
+        }
+        endSync();
+      }
+    },
+    [platformFilter, beginSync, endSync, mergeSyncedAnalytics]
+  );
+
   const fetchPostHistory = useCallback(async () => {
+    const reqId = ++historyRequestSeqRef.current;
     setIsLoadingPosts(true);
     try {
       const params = new URLSearchParams({
@@ -85,18 +173,27 @@ function HistoryPageContent() {
 
       const res = await fetch(`/api/history?${params}`);
       const data = await res.json();
+      if (reqId !== historyRequestSeqRef.current) return;
+      const loadedPosts: PostWithRelations[] = Array.isArray(data.posts) ? data.posts : [];
       if (data.posts) {
-        setPosts(data.posts);
+        setPosts(loadedPosts);
       }
       if (data.pagination) {
         setPostsPagination(data.pagination);
       }
+      if (loadedPosts.length > 0) {
+        void syncStalePagePosts(loadedPosts);
+      }
     } catch (error) {
-      console.error('Failed to fetch history:', error);
+      if (reqId === historyRequestSeqRef.current) {
+        console.error('Failed to fetch history:', error);
+      }
     } finally {
-      setIsLoadingPosts(false);
+      if (reqId === historyRequestSeqRef.current) {
+        setIsLoadingPosts(false);
+      }
     }
-  }, [postsPage, postsLimit, platformFilter, debouncedPostsSearch]);
+  }, [postsPage, postsLimit, platformFilter, debouncedPostsSearch, syncStalePagePosts]);
 
   const fetchChatHistory = useCallback(async () => {
     setIsLoadingSessions(true);
@@ -136,55 +233,42 @@ function HistoryPageContent() {
         const data = await res.json();
         if (data.summary) {
           setAnalyticsSummary(data.summary);
-          if (
-            data.summary.totalPublished > 0 &&
-            data.summary.totalPublished > data.summary.trackedPosts &&
-            !autoSyncedKeyRef.current.has(platformFilter)
-          ) {
-            autoSyncedKeyRef.current.add(platformFilter);
-            void fetch('/api/analytics', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                platform: platformFilter !== 'all' ? platformFilter : undefined,
-              }),
-            })
-              .then(async (syncRes) => {
-                if (!syncRes.ok) return;
-                const syncData = await syncRes.json().catch(() => null);
-                if (syncData?.summary) {
-                  setAnalyticsSummary(syncData.summary);
-                }
-                await fetchPostHistory();
-              })
-              .catch(() => {
-                // Quiet background sync; user can still trigger manual Sync Metrics
-              });
-          }
         }
       }
     } catch (error) {
       console.error('Failed to fetch analytics summary:', error);
     }
-  }, [platformFilter, fetchPostHistory]);
+  }, [platformFilter]);
 
   useEffect(() => {
     if (activeTab === 'posts') {
       fetchPostHistory();
-      fetchAnalyticsSummary();
     } else {
       fetchChatHistory();
     }
-  }, [activeTab, fetchPostHistory, fetchAnalyticsSummary, fetchChatHistory]);
+  }, [activeTab, fetchPostHistory, fetchChatHistory]);
+
+  useEffect(() => {
+    if (activeTab === 'posts') {
+      fetchAnalyticsSummary();
+    }
+  }, [activeTab, fetchAnalyticsSummary]);
 
   const handleSyncAllAnalytics = async () => {
-    setIsSyncingAnalytics(true);
+    beginSync();
     try {
+      const pagePostIds = posts
+        .filter((post) => post.status === 'POSTED')
+        .map((post) => post.id)
+        .slice(0, MAX_REFRESH_BATCH);
+
       const res = await fetch('/api/analytics', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          postIds: pagePostIds.length > 0 ? pagePostIds : undefined,
           platform: platformFilter !== 'all' ? platformFilter : undefined,
+          forceRefresh: true,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -194,12 +278,15 @@ function HistoryPageContent() {
       if (data.summary) {
         setAnalyticsSummary(data.summary);
       }
-      await fetchPostHistory();
-      const tracked = data.summary?.trackedPosts ?? 0;
+      mergeSyncedAnalytics(data.posts);
       const totalViews = data.summary?.totals?.views ?? 0;
+      const description =
+        typeof data.refreshedCount === 'number'
+          ? `${data.refreshedCount} post(s) refreshed • ${totalViews.toLocaleString()} total views`
+          : `${data.summary?.trackedPosts ?? 0} post(s) tracked • ${totalViews.toLocaleString()} total views`;
       toast({
         title: 'Metrics synced',
-        description: `${tracked} post(s) tracked • ${totalViews.toLocaleString()} total views`,
+        description,
       });
     } catch (error) {
       toast({
@@ -208,7 +295,7 @@ function HistoryPageContent() {
         variant: 'destructive',
       });
     } finally {
-      setIsSyncingAnalytics(false);
+      endSync();
     }
   };
 
